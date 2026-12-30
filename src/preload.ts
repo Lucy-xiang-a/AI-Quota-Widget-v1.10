@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { QuotaSnapshot, ViewMode, WidgetApi, WidgetSettings } from './shared/types';
+import type { AgyCliStatus, QuotaSnapshot, ViewMode, WidgetApi, WidgetSettings } from './shared/types';
 
 const api: WidgetApi = {
   getSnapshot: () => ipcRenderer.invoke('quota:get'),
@@ -11,11 +11,15 @@ const api: WidgetApi = {
   hide: () => ipcRenderer.invoke('window:hide'),
   quit: () => ipcRenderer.invoke('app:quit'),
   dock: () => ipcRenderer.invoke('window:dock'),
-  moveDocked: (y) => ipcRenderer.send('window:move-docked', y),
-  resizeCompact: (width: number, persist = false, mode: 'scale' | 'horizontal' = 'scale') => ipcRenderer.invoke('window:resize-compact', width, persist, mode),
+  moveDocked: (payload) => ipcRenderer.send('window:move-docked', payload),
+  showContextMenu: (view) => ipcRenderer.invoke('window:show-context-menu', view),
+  resizeCompact: (width: number, persist = false, mode: 'scale' | 'horizontal' = 'scale') =>
+    ipcRenderer.invoke('window:resize-compact', width, persist, mode),
   getDeepSeekKeyStatus: () => ipcRenderer.invoke('deepseek:key:status'),
   setDeepSeekApiKey: (key: string) => ipcRenderer.invoke('deepseek:key:set', key),
   clearDeepSeekApiKey: () => ipcRenderer.invoke('deepseek:key:clear'),
+  getAgyCliStatus: (): Promise<AgyCliStatus> => ipcRenderer.invoke('agy:cli:status'),
+  setAgyCliPath: (cliPath: string): Promise<AgyCliStatus> => ipcRenderer.invoke('agy:cli:set-path', cliPath),
   onSnapshot: (callback: (snapshot: QuotaSnapshot) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, snapshot: QuotaSnapshot) => callback(snapshot);
     ipcRenderer.on('quota:update', listener);

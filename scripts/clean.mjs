@@ -5,3 +5,5 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 await rm(resolve(root, 'dist'), { recursive: true, force: true });
 await rm(resolve(root, 'release'), { recursive: true, force: true });
+await rm(resolve(root, 'release-final'), { recursive: true, force: true });
+await rm(resolve(root, 'output'), { recursive: true, force: true });

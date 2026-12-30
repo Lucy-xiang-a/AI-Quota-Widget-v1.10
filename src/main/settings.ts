@@ -1,7 +1,55 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { QuotaSnapshot, QuotaSource, ThemeMode, WidgetSettings } from '../shared/types';
-import { orderQuotaWindows } from './data'
+import type { AgyQuotaSnapshot, EnabledSources, QuotaSnapshot, QuotaSource, ThemeMode, WidgetSettings } from '../shared/types';
+import { orderQuotaWindows } from './data';
+
+export const defaultEnabledSources: EnabledSources = {
+  codex: true,
+  gemini: true,
+  geminiThirdParty: true,
+  deepseek: false,
+};
+
+export function sourcesFromLegacyQuotaSource(source: QuotaSource): EnabledSources {
+  if (source === 'deepseek') {
+    return { codex: false, gemini: false, geminiThirdParty: false, deepseek: true };
+  }
+  if (source === 'both') {
+    return { codex: true, gemini: false, geminiThirdParty: false, deepseek: true };
+  }
+  return { codex: true, gemini: false, geminiThirdParty: false, deepseek: false };
+}
+
+export function deriveLegacyQuotaSource(enabled: EnabledSources): QuotaSource {
+  const hasRing = enabled.codex || enabled.gemini || enabled.geminiThirdParty;
+  if (hasRing && enabled.deepseek) return 'both';
+  if (!hasRing && enabled.deepseek) return 'deepseek';
+  return 'codex';
+}
+
+export function hasAnyEnabledSource(enabled: EnabledSources): boolean {
+  return Boolean(enabled.codex || enabled.gemini || enabled.geminiThirdParty || enabled.deepseek);
+}
+
+export function ensureAtLeastOneSource(
+  candidate: Partial<EnabledSources> | undefined,
+  fallback: EnabledSources,
+): EnabledSources {
+  const merged: EnabledSources = {
+    codex: typeof candidate?.codex === 'boolean' ? candidate.codex : fallback.codex,
+    gemini: typeof candidate?.gemini === 'boolean' ? candidate.gemini : fallback.gemini,
+    geminiThirdParty: typeof candidate?.geminiThirdParty === 'boolean' ? candidate.geminiThirdParty : fallback.geminiThirdParty,
+    deepseek: typeof candidate?.deepseek === 'boolean' ? candidate.deepseek : fallback.deepseek,
+  };
+  if (hasAnyEnabledSource(merged)) return merged;
+  return hasAnyEnabledSource(fallback) ? { ...fallback } : { ...defaultEnabledSources };
+}
+
+export function toEnabledSources(input: QuotaSource | EnabledSources | undefined): EnabledSources {
+  if (!input) return { ...defaultEnabledSources };
+  if (typeof input === 'string') return sourcesFromLegacyQuotaSource(input);
+  return ensureAtLeastOneSource(input, defaultEnabledSources);
+}
 
 const defaults: WidgetSettings = {
   launchAtStartup: false,
@@ -12,6 +60,8 @@ const defaults: WidgetSettings = {
   compactScale: 1,
   compactWidthFactor: 1,
   quotaSource: 'codex',
+  enabledSources: { ...defaultEnabledSources },
+  agyCliPath: '',
   deepseekApiKeySet: false,
 };
 
@@ -35,6 +85,28 @@ export class LocalState {
       };
       const saved = raw.settings ?? {};
       const deepseekApiKey = typeof raw.deepseekApiKey === 'string' && raw.deepseekApiKey.trim() ? raw.deepseekApiKey.trim() : null;
+
+      let enabledSources: EnabledSources;
+      if (saved.enabledSources && typeof saved.enabledSources === 'object') {
+        const rawEnabled = saved.enabledSources as Record<string, unknown>;
+        enabledSources = ensureAtLeastOneSource(
+          {
+            codex: typeof rawEnabled.codex === 'boolean' ? rawEnabled.codex : false,
+            gemini: typeof rawEnabled.gemini === 'boolean' ? rawEnabled.gemini : false,
+            geminiThirdParty: typeof rawEnabled.geminiThirdParty === 'boolean' ? rawEnabled.geminiThirdParty : false,
+            deepseek: typeof rawEnabled.deepseek === 'boolean' ? rawEnabled.deepseek : false,
+          },
+          { codex: true, gemini: false, geminiThirdParty: false, deepseek: false },
+        );
+      } else if (saved.quotaSource === 'codex' || saved.quotaSource === 'deepseek' || saved.quotaSource === 'both') {
+        enabledSources = sourcesFromLegacyQuotaSource(saved.quotaSource);
+      } else {
+        enabledSources = { ...defaultEnabledSources };
+      }
+
+      const quotaSource = deriveLegacyQuotaSource(enabledSources);
+      const agyCliPath = typeof saved.agyCliPath === 'string' ? saved.agyCliPath.trim() : '';
+
       this.settings = {
         launchAtStartup: saved.launchAtStartup === true,
         compact: saved.compact !== false,
@@ -42,8 +114,10 @@ export class LocalState {
         theme: saved.theme === 'light' || saved.theme === 'dark' || saved.theme === 'system' ? saved.theme : defaults.theme,
         pinMode: saved.pinMode === 'always' ? 'always' : 'off',
         compactScale: typeof saved.compactScale === 'number' ? clampScale(saved.compactScale) : defaults.compactScale,
-        compactWidthFactor: typeof saved.compactWidthFactor === 'number' ? clampWidthFactor(saved.compactWidthFactor) : 1,
-        quotaSource: saved.quotaSource === 'deepseek' || saved.quotaSource === 'both' ? saved.quotaSource : defaults.quotaSource,
+        compactWidthFactor: typeof saved.compactWidthFactor === 'number' ? clampWidthFactor(saved.compactWidthFactor, enabledSources) : 1,
+        quotaSource,
+        enabledSources,
+        agyCliPath,
         deepseekApiKeySet: Boolean(deepseekApiKey),
       };
       this.deepSeekApiKey = deepseekApiKey;
@@ -60,12 +134,18 @@ export class LocalState {
   getDeepSeekApiKey(): string | null { return this.deepSeekApiKey; }
 
   async updateSettings(patch: Partial<WidgetSettings>): Promise<WidgetSettings> {
-    const nextSource = patch.quotaSource === 'deepseek' || patch.quotaSource === 'both' || patch.quotaSource === 'codex'
-      ? patch.quotaSource
-      : this.settings.quotaSource;
+    let nextEnabled = this.settings.enabledSources;
+    if (patch.enabledSources) {
+      nextEnabled = ensureAtLeastOneSource(patch.enabledSources, this.settings.enabledSources);
+    } else if (patch.quotaSource === 'deepseek' || patch.quotaSource === 'both' || patch.quotaSource === 'codex') {
+      nextEnabled = sourcesFromLegacyQuotaSource(patch.quotaSource);
+    }
+    const nextSource = deriveLegacyQuotaSource(nextEnabled);
     const nextTheme: ThemeMode = patch.theme === 'light' || patch.theme === 'dark' || patch.theme === 'system'
       ? patch.theme
       : this.settings.theme;
+    const nextAgyCliPath = typeof patch.agyCliPath === 'string' ? patch.agyCliPath.trim() : this.settings.agyCliPath;
+
     this.settings = {
       ...this.settings,
       ...patch,
@@ -75,8 +155,12 @@ export class LocalState {
       theme: nextTheme,
       pinMode: patch.pinMode === 'always' ? 'always' : patch.pinMode === 'off' ? 'off' : this.settings.pinMode,
       compactScale: typeof patch.compactScale === 'number' ? clampScale(patch.compactScale) : this.settings.compactScale,
-      compactWidthFactor: typeof patch.compactWidthFactor === 'number' ? clampWidthFactor(patch.compactWidthFactor) : this.settings.compactWidthFactor,
+      compactWidthFactor: typeof patch.compactWidthFactor === 'number'
+        ? clampWidthFactor(patch.compactWidthFactor, nextEnabled)
+        : clampWidthFactor(this.settings.compactWidthFactor, nextEnabled),
       quotaSource: nextSource,
+      enabledSources: nextEnabled,
+      agyCliPath: nextAgyCliPath,
       deepseekApiKeySet: Boolean(this.deepSeekApiKey),
     };
     await this.save();
@@ -102,12 +186,13 @@ export class LocalState {
   }
 
   private save(): Promise<void> {
-    // Snapshot updates can arrive close together (Codex and DeepSeek poll on
-    // independent streams). Serialize writes so an older async write cannot
-    // finish after a newer one and restore stale quota data on the next run.
     this.saveQueue = this.saveQueue.catch(() => undefined).then(async () => {
       await mkdir(dirname(this.filePath), { recursive: true });
-      await writeFile(this.filePath, JSON.stringify({ settings: this.settings, deepseekApiKey: this.deepSeekApiKey, snapshot: this.snapshot }, null, 2), 'utf8');
+      await writeFile(
+        this.filePath,
+        JSON.stringify({ settings: this.settings, deepseekApiKey: this.deepSeekApiKey, snapshot: this.snapshot }, null, 2),
+        'utf8',
+      );
     });
     return this.saveQueue;
   }
@@ -120,22 +205,43 @@ export const COMPACT_MAX_SCALE = 1.75;
 
 export function clampScale(value: number): number {
   if (!Number.isFinite(value)) return defaults.compactScale;
-  return Math.max(COMPACT_MIN_SCALE, Math.min(COMPACT_MAX_SCALE, value))
+  return Math.max(COMPACT_MIN_SCALE, Math.min(COMPACT_MAX_SCALE, value));
 }
 
-export function clampWidthFactor(value: number, source?: QuotaSource): number {
-  if (!Number.isFinite(value)) return 1
-  return Math.max(source === 'deepseek' ? 0.85 : 0.72, Math.min(1.5, value))
+export function clampWidthFactor(value: number, source?: QuotaSource | EnabledSources): number {
+  if (!Number.isFinite(value)) return 1;
+  const enabled = source ? toEnabledSources(source) : undefined;
+  const deepseekOnly = enabled
+    ? !enabled.codex && !enabled.gemini && !enabled.geminiThirdParty && enabled.deepseek
+    : false;
+  return Math.max(deepseekOnly ? 0.85 : 0.72, Math.min(1.5, value));
+}
+
+function normalizeAgySnapshot(agy: AgyQuotaSnapshot | null | undefined): AgyQuotaSnapshot | null {
+  if (!agy) return null;
+  const nextState = agy.state === 'connected' || agy.state === 'refreshing' ? 'stale' : agy.state;
+  return {
+    ...agy,
+    gemini: agy.gemini
+      ? { ...agy.gemini, ...orderQuotaWindows(agy.gemini.primary ?? null, agy.gemini.secondary ?? null) }
+      : { primary: null, secondary: null, available: false },
+    thirdParty: agy.thirdParty
+      ? { ...agy.thirdParty, ...orderQuotaWindows(agy.thirdParty.primary ?? null, agy.thirdParty.secondary ?? null) }
+      : { primary: null, secondary: null, available: false },
+    source: agy.updatedAt != null ? 'cache' : agy.source,
+    state: nextState,
+  };
 }
 
 function normalizeSnapshot(snapshot: QuotaSnapshot): QuotaSnapshot {
-  const lastState = snapshot.state === 'connected' || snapshot.state === 'refreshing' ? 'stale' : snapshot.state
-  const balance = snapshot.deepseek ?? null
+  const lastState = snapshot.state === 'connected' || snapshot.state === 'refreshing' ? 'stale' : snapshot.state;
+  const balance = snapshot.deepseek ?? null;
   return {
     ...snapshot,
     ...orderQuotaWindows(snapshot.primary ?? null, snapshot.secondary ?? null),
     source: snapshot.updatedAt != null ? 'cache' : snapshot.source,
     state: lastState,
+    agy: normalizeAgySnapshot(snapshot.agy),
     deepseek: balance?.state === 'connected' ? { ...balance, state: 'error', error: '正在等待余额更新' } : balance,
   };
 }

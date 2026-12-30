@@ -1,4 +1,14 @@
-import type { DeepSeekBalance, QuotaSnapshot, QuotaWindow } from '../shared/types';
+import type {
+  AgyConnectionState,
+  AgyCreditsSummary,
+  AgyPoolQuota,
+  AgyQuotaSnapshot,
+  DeepSeekBalance,
+  EnabledSources,
+  QuotaSnapshot,
+  QuotaWindow,
+  RingProviderKey,
+} from '../shared/types';
 
 type RawWindow = {
   usedPercent?: number;
@@ -33,9 +43,25 @@ export type DeepSeekBalanceResponse = {
   }>;
 };
 
+export type DockedTarget =
+  | { kind: 'deepseek'; balance: DeepSeekBalance | null }
+  | {
+      kind: 'ring';
+      provider: RingProviderKey;
+      providerShortLabel: string;
+      window: QuotaWindow | null;
+      cached: boolean;
+      multiRingProviders: boolean;
+    };
+
 export function clampPercent(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   return Math.max(0, Math.min(100, Math.round(100 - value)));
+}
+
+export function clampRemainingPercent(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.max(0, Math.min(100, Math.round(value)));
 }
 
 export function quotaRingLevel(value: number | null | undefined): 'green' | 'yellow' | 'red' | 'empty' {
@@ -58,9 +84,9 @@ export function labelForDuration(minutes: number | null | undefined): string {
 
 function toWindow(raw: RawWindow | null | undefined, previous?: QuotaWindow | null): QuotaWindow | null {
   if (!raw) return null;
-  const duration = raw.windowDurationMins ?? previous?.windowDurationMins ?? null
-  const remaining = clampPercent(raw.usedPercent)
-  const used = typeof raw.usedPercent === 'number' && Number.isFinite(raw.usedPercent) ? raw.usedPercent : null
+  const duration = raw.windowDurationMins ?? previous?.windowDurationMins ?? null;
+  const remaining = clampPercent(raw.usedPercent);
+  const used = typeof raw.usedPercent === 'number' && Number.isFinite(raw.usedPercent) ? raw.usedPercent : null;
   return {
     label: labelForDuration(duration),
     remainingPercent: remaining ?? previous?.remainingPercent ?? null,
@@ -71,18 +97,131 @@ function toWindow(raw: RawWindow | null | undefined, previous?: QuotaWindow | nu
 }
 
 function codexBucket(response: RateLimitResponse): RawRateLimit | null {
-  const legacy = response.rateLimits
+  const legacy = response.rateLimits;
   return response.rateLimitsByLimitId?.codex
-    ?? (legacy && (!legacy.limitId || legacy.limitId === 'codex') ? legacy : null)
+    ?? (legacy && (!legacy.limitId || legacy.limitId === 'codex') ? legacy : null);
 }
 
 export function orderQuotaWindows(first: QuotaWindow | null, second: QuotaWindow | null): Pick<QuotaSnapshot, 'primary' | 'secondary'> {
-  if (!first) return { primary: second, secondary: null }
+  if (!first) return { primary: second, secondary: null };
   if (first.windowDurationMins != null && second?.windowDurationMins != null) {
-    if (first.windowDurationMins === second.windowDurationMins) return { primary: first, secondary: null }
-    if (first.windowDurationMins > second.windowDurationMins) return { primary: second, secondary: first }
+    if (first.windowDurationMins === second.windowDurationMins) return { primary: first, secondary: null };
+    if (first.windowDurationMins > second.windowDurationMins) return { primary: second, secondary: first };
   }
-  return { primary: first, secondary: second }
+  return { primary: first, secondary: second };
+}
+
+function orderManyWindows(windows: QuotaWindow[]): { primary: QuotaWindow | null; secondary: QuotaWindow | null } {
+  if (windows.length === 0) return { primary: null, secondary: null };
+  const sorted = [...windows].sort((a, b) => {
+    const da = a.windowDurationMins ?? Number.MAX_SAFE_INTEGER;
+    const db = b.windowDurationMins ?? Number.MAX_SAFE_INTEGER;
+    return da - db;
+  });
+  const deduped: QuotaWindow[] = [];
+  for (const win of sorted) {
+    if (win.windowDurationMins != null && deduped.some((item) => item.windowDurationMins === win.windowDurationMins)) continue;
+    deduped.push(win);
+  }
+  return orderQuotaWindows(deduped[0] ?? null, deduped[1] ?? null);
+}
+
+export function pickPreferredCompactWindow(
+  primary: QuotaWindow | null | undefined,
+  secondary: QuotaWindow | null | undefined,
+): QuotaWindow | null {
+  const windows = [primary, secondary].filter((w): w is QuotaWindow => Boolean(w));
+  if (windows.length === 0) return null;
+  const fiveHour = windows.find((w) => w.windowDurationMins === 300 || w.label === '5小时');
+  return fiveHour ?? windows[0];
+}
+
+export function pickMostUrgentWindow(
+  primary: QuotaWindow | null | undefined,
+  secondary: QuotaWindow | null | undefined,
+): QuotaWindow | null {
+  if (!primary) return secondary ?? null;
+  if (!secondary) return primary;
+  const pPct = primary.remainingPercent;
+  const sPct = secondary.remainingPercent;
+  if (pPct != null && sPct != null) {
+    return sPct < pPct ? secondary : primary;
+  }
+  if (pPct == null && sPct != null) return secondary;
+  return primary;
+}
+
+export function pickDockedTarget(
+  snapshot: QuotaSnapshot | null | undefined,
+  enabled: EnabledSources,
+): DockedTarget {
+  const candidates: Array<{
+    provider: RingProviderKey;
+    providerShortLabel: string;
+    window: QuotaWindow | null;
+    cached: boolean;
+  }> = [];
+
+  const codexStale = Boolean(
+    snapshot && (snapshot.source === 'cache' || !['connected', 'refreshing'].includes(snapshot.state)),
+  );
+  const agy = snapshot?.agy ?? null;
+  const agyStale = Boolean(
+    agy && (agy.source === 'cache' || !['connected', 'refreshing'].includes(agy.state)),
+  );
+
+  if (enabled.codex) {
+    const win = pickPreferredCompactWindow(snapshot?.primary, snapshot?.secondary);
+    candidates.push({
+      provider: 'codex',
+      providerShortLabel: 'Codex',
+      window: win,
+      cached: Boolean(win?.remainingPercent != null && codexStale),
+    });
+  }
+  if (enabled.gemini) {
+    const win = pickPreferredCompactWindow(agy?.gemini?.primary, agy?.gemini?.secondary);
+    candidates.push({
+      provider: 'gemini',
+      providerShortLabel: 'Gemini',
+      window: win,
+      cached: Boolean(win?.remainingPercent != null && agyStale),
+    });
+  }
+  if (enabled.geminiThirdParty) {
+    const win = pickPreferredCompactWindow(agy?.thirdParty?.primary, agy?.thirdParty?.secondary);
+    candidates.push({
+      provider: 'geminiThirdParty',
+      providerShortLabel: 'Gemini的第三方',
+      window: win,
+      cached: Boolean(win?.remainingPercent != null && agyStale),
+    });
+  }
+
+  if (candidates.length === 0) {
+    return { kind: 'deepseek', balance: snapshot?.deepseek ?? null };
+  }
+
+  const multiRingProviders = candidates.length > 1;
+  let chosen = candidates[0];
+  let lowestPct: number | null = null;
+  for (const item of candidates) {
+    const pct = item.window?.remainingPercent ?? null;
+    if (pct == null) continue;
+    if (lowestPct === null || pct < lowestPct) {
+      lowestPct = pct;
+      chosen = item;
+    }
+  }
+
+  return {
+    kind: 'ring',
+    provider: chosen.provider,
+    providerShortLabel: chosen.providerShortLabel,
+    window: chosen.window,
+    cached: chosen.cached,
+    multiRingProviders,
+  };
 }
 
 export function mapRateLimitResponse(
@@ -90,7 +229,7 @@ export function mapRateLimitResponse(
   response: RateLimitResponse,
   previous?: QuotaSnapshot,
 ): QuotaSnapshot {
-  const bucket = codexBucket(response)
+  const bucket = codexBucket(response);
   const available = response.rateLimitResetCredits?.availableCount;
   return {
     accountEmail: account.account?.email ?? previous?.accountEmail ?? null,
@@ -100,24 +239,24 @@ export function mapRateLimitResponse(
     updatedAt: Date.now(),
     source: 'app-server',
     state: 'connected',
+    agy: previous?.agy ?? null,
     deepseek: previous?.deepseek ?? null,
   };
 }
 
 export function mergeRateLimitUpdate(previous: QuotaSnapshot, update: RateLimitResponse): QuotaSnapshot {
-  const bucket = codexBucket(update)
-  const prior = [previous.primary, previous.secondary]
-  // A null window does not clear a rolling update. Without a duration, wait for the full read.
+  const bucket = codexBucket(update);
+  const prior = [previous.primary, previous.secondary];
   const incoming = [bucket?.primary, bucket?.secondary].filter(
     (raw): raw is RawWindow => raw?.windowDurationMins != null,
-  )
-  if (incoming.length === 0) return previous
-  const windows = incoming.length === 2 ? [null, null] as (QuotaWindow | null)[] : [...prior]
+  );
+  if (incoming.length === 0) return previous;
+  const windows = incoming.length === 2 ? [null, null] as (QuotaWindow | null)[] : [...prior];
   for (const [index, raw] of incoming.entries()) {
-    const match = prior.findIndex(window => window?.windowDurationMins === raw.windowDurationMins)
-    const open = windows.indexOf(null)
-    const target = incoming.length === 2 ? index : match >= 0 ? match : open >= 0 ? open : index
-    windows[target] = toWindow(raw, match >= 0 ? prior[match] : null)
+    const match = prior.findIndex((window) => window?.windowDurationMins === raw.windowDurationMins);
+    const open = windows.indexOf(null);
+    const target = incoming.length === 2 ? index : match >= 0 ? match : open >= 0 ? open : index;
+    windows[target] = toWindow(raw, match >= 0 ? prior[match] : null);
   }
   return {
     ...previous,
@@ -128,6 +267,7 @@ export function mergeRateLimitUpdate(previous: QuotaSnapshot, update: RateLimitR
     updatedAt: Date.now(),
     source: 'app-server',
     state: 'connected',
+    agy: previous.agy ?? null,
     deepseek: previous.deepseek ?? null,
     error: undefined,
   };
@@ -137,8 +277,10 @@ export function formatCountdown(resetsAt: number | null, now = Date.now()): stri
   if (!resetsAt) return '重置时间未知';
   const seconds = Math.max(0, Math.floor(resetsAt - now / 1000));
   if (seconds <= 0) return '即将重置';
-  const hours = Math.floor(seconds / 3600);
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days}天${hours}小时后重置`;
   if (hours > 0) return `${hours}小时${minutes}分后重置`;
   return `${Math.max(1, minutes)}分后重置`;
 }
@@ -153,6 +295,7 @@ export function staleSnapshot(previous: QuotaSnapshot | null, state: QuotaSnapsh
     updatedAt: previous?.updatedAt ?? null,
     source: previous ? 'cache' : 'none',
     state,
+    agy: previous?.agy ?? null,
     deepseek: previous?.deepseek ?? null,
     error,
   };
@@ -206,6 +349,236 @@ export function staleDeepSeekBalance(
     toppedUpBalance: previous?.toppedUpBalance ?? null,
     updatedAt: previous?.updatedAt ?? null,
     state,
+    error,
+  };
+}
+
+function extractJsonPayload(raw: unknown): Record<string, any> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, any>;
+  if (typeof raw !== 'string') throw new Error('Antigravity 返回格式无效');
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error('Antigravity 返回为空');
+  try {
+    return JSON.parse(trimmed) as Record<string, any>;
+  } catch {
+    const start = trimmed.indexOf('{');
+    const end = trimmed.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(trimmed.slice(start, end + 1)) as Record<string, any>;
+    }
+    throw new Error('无法解析 agy usage JSON 输出');
+  }
+}
+
+function durationFromAgyBucket(bucket: Record<string, any>): number | null {
+  if (typeof bucket.windowDurationMins === 'number' && bucket.windowDurationMins > 0) {
+    return Math.round(bucket.windowDurationMins);
+  }
+  if (typeof bucket.window_duration_mins === 'number' && bucket.window_duration_mins > 0) {
+    return Math.round(bucket.window_duration_mins);
+  }
+  const token = String(bucket.window ?? bucket.period ?? bucket.bucketId ?? bucket.id ?? '').toLowerCase();
+  if (!token) return null;
+  if (/(?:^|[-_\s])5\s*h(?:ours?)?(?:$|[-_\s])|^5h$/.test(token)) return 300;
+  if (/weekly|week|(?:^|[-_\s])7\s*d(?:ays?)?(?:$|[-_\s])|^7d$/.test(token)) return 10080;
+  if (/monthly|month|(?:^|[-_\s])30\s*d(?:ays?)?(?:$|[-_\s])|^30d$/.test(token)) return 43200;
+  if (/daily|day|(?:^|[-_\s])24\s*h(?:ours?)?(?:$|[-_\s])|^1d$/.test(token)) return 1440;
+  const hoursMatch = token.match(/(?:^|[-_\s])(\d+)\s*h(?:ours?)?(?:$|[-_\s])/);
+  if (hoursMatch) return Number(hoursMatch[1]) * 60;
+  const daysMatch = token.match(/(?:^|[-_\s])(\d+)\s*d(?:ays?)?(?:$|[-_\s])/);
+  if (daysMatch) return Number(daysMatch[1]) * 1440;
+  return null;
+}
+
+function parseResetTimestampSec(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw > 1e12 ? Math.floor(raw / 1000) : Math.floor(raw);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const asNumber = Number(raw);
+    if (Number.isFinite(asNumber) && asNumber > 0) {
+      return asNumber > 1e12 ? Math.floor(asNumber / 1000) : Math.floor(asNumber);
+    }
+    const ms = Date.parse(raw);
+    if (Number.isFinite(ms) && ms > 0) return Math.floor(ms / 1000);
+  }
+  return null;
+}
+
+function parseAgyBucket(bucket: Record<string, any>): QuotaWindow | null {
+  if (!bucket || typeof bucket !== 'object') return null;
+  const duration = durationFromAgyBucket(bucket);
+  const rawFraction = bucket.remaining_fraction ?? bucket.remainingFraction;
+  const rawRemainingPct = bucket.remaining_percent ?? bucket.remainingPercent;
+  const rawUsedFraction = bucket.used_fraction ?? bucket.usedFraction;
+  const rawUsedPct = bucket.used_percent ?? bucket.usedPercent;
+
+  let remainingPercent: number | null = null;
+  if (typeof rawFraction === 'number' && Number.isFinite(rawFraction)) {
+    remainingPercent = clampRemainingPercent(rawFraction * 100);
+  } else if (typeof rawRemainingPct === 'number' && Number.isFinite(rawRemainingPct)) {
+    remainingPercent = clampRemainingPercent(rawRemainingPct);
+  } else if (typeof rawUsedFraction === 'number' && Number.isFinite(rawUsedFraction)) {
+    remainingPercent = clampRemainingPercent((1 - rawUsedFraction) * 100);
+  } else if (typeof rawUsedPct === 'number' && Number.isFinite(rawUsedPct)) {
+    remainingPercent = clampPercent(rawUsedPct);
+  }
+
+  const resetsAt = parseResetTimestampSec(
+    bucket.reset_time ?? bucket.resetTime ?? bucket.resets_at ?? bucket.resetsAt,
+  );
+  const fallbackLabel = typeof bucket.label === 'string' && bucket.label.trim()
+    ? bucket.label.trim()
+    : labelForDuration(duration);
+
+  return {
+    label: duration ? labelForDuration(duration) : fallbackLabel,
+    remainingPercent,
+    usedPercent: remainingPercent == null ? null : Math.max(0, Math.min(100, 100 - remainingPercent)),
+    windowDurationMins: duration,
+    resetsAt,
+  };
+}
+
+function isThirdPartyGroup(name: string, buckets: Record<string, any>[]): boolean {
+  if (/claude|gpt|anthropic|third[-_\s]?party|partner|\b3p\b/i.test(name)) return true;
+  return buckets.some((b) => /^(?:3p|third[-_]?party|claude|partner)[-_]/i.test(String(b?.bucketId ?? b?.id ?? '')));
+}
+
+function isGeminiGroup(name: string, buckets: Record<string, any>[]): boolean {
+  if (/gemini/i.test(name)) return true;
+  return buckets.some((b) => /^gemini[-_]/i.test(String(b?.bucketId ?? b?.id ?? '')));
+}
+
+function extractAgyCredits(data: Record<string, any>): AgyCreditsSummary | null {
+  const raw = data.credits ?? data.ai_credits ?? data.aiCredits ?? data.overage_credits ?? data.overageCredits;
+  if (raw == null) return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return { label: 'AI Credits', remainingText: `${raw} 点可用` };
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return { label: 'AI Credits', remainingText: raw.trim() };
+  }
+  if (typeof raw === 'object') {
+    const label = typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : 'AI Credits';
+    if (typeof raw.summary === 'string' && raw.summary.trim()) {
+      return { label, remainingText: raw.summary.trim() };
+    }
+    const remaining = parseBalanceAmount(raw.remaining ?? raw.available ?? raw.balance ?? raw.remainingCredits);
+    const total = parseBalanceAmount(raw.total ?? raw.limit ?? raw.totalCredits);
+    if (remaining != null && total != null) {
+      return { label, remainingText: `剩余 ${remaining} / ${total} 点` };
+    }
+    if (remaining != null) {
+      return { label, remainingText: `剩余 ${remaining} 点` };
+    }
+  }
+  return null;
+}
+
+export function emptyAgyPool(): AgyPoolQuota {
+  return { primary: null, secondary: null, available: false };
+}
+
+export function parseAgyUsageResponse(
+  rawPayload: unknown,
+  cliResolvedPath: string | null = null,
+): AgyQuotaSnapshot {
+  const payload = extractJsonPayload(rawPayload);
+  const status = typeof payload.status === 'string' ? payload.status.toUpperCase() : '';
+  if (status === 'ERROR' || status === 'FAILED') {
+    const errMsg = payload.error?.message ?? payload.error ?? payload.message ?? 'agy usage 返回错误';
+    throw new Error(String(errMsg));
+  }
+  if (payload.error) {
+    const errMsg = typeof payload.error === 'string' ? payload.error : payload.error?.message ?? 'agy usage 请求失败';
+    throw new Error(String(errMsg));
+  }
+
+  const data = (payload.command?.data ?? payload.data ?? payload) as Record<string, any>;
+  const rawGroups = Array.isArray(data.groups)
+    ? data.groups
+    : Array.isArray(data.quota_groups)
+      ? data.quota_groups
+      : Array.isArray(data.quotaGroups)
+        ? data.quotaGroups
+        : [];
+
+  const geminiWindows: QuotaWindow[] = [];
+  const thirdPartyWindows: QuotaWindow[] = [];
+  let sawGeminiGroup = false;
+  let sawThirdPartyGroup = false;
+
+  for (const group of rawGroups) {
+    if (!group || typeof group !== 'object') continue;
+    const name = String(group.displayName ?? group.display_name ?? group.name ?? group.id ?? '');
+    const buckets: Record<string, any>[] = Array.isArray(group.buckets) ? group.buckets : [];
+    const parsedWindows = buckets.map(parseAgyBucket).filter((item): item is QuotaWindow => item !== null);
+
+    if (isThirdPartyGroup(name, buckets)) {
+      sawThirdPartyGroup = true;
+      thirdPartyWindows.push(...parsedWindows);
+    } else if (isGeminiGroup(name, buckets) || rawGroups.length === 1) {
+      sawGeminiGroup = true;
+      geminiWindows.push(...parsedWindows);
+    }
+  }
+
+  if (rawGroups.length === 0 && Array.isArray(data.buckets)) {
+    for (const bucket of data.buckets) {
+      const win = parseAgyBucket(bucket);
+      if (!win) continue;
+      if (/^(?:3p|third[-_]?party|claude|partner)[-_]/i.test(String(bucket?.bucketId ?? bucket?.id ?? ''))) {
+        sawThirdPartyGroup = true;
+        thirdPartyWindows.push(win);
+      } else {
+        sawGeminiGroup = true;
+        geminiWindows.push(win);
+      }
+    }
+  }
+
+  const geminiOrdered = orderManyWindows(geminiWindows);
+  const thirdPartyOrdered = orderManyWindows(thirdPartyWindows);
+  const credits = extractAgyCredits(data);
+  const rawPlan = data.plan_name ?? data.planName ?? data.plan ?? data.tier ?? data.plan_type ?? data.planType;
+  const planSummary = typeof rawPlan === 'string' && rawPlan.trim() ? rawPlan.trim() : null;
+
+  const hasAnyPool = sawGeminiGroup || sawThirdPartyGroup || Boolean(credits);
+  return {
+    gemini: {
+      ...geminiOrdered,
+      available: sawGeminiGroup || geminiOrdered.primary !== null,
+    },
+    thirdParty: {
+      ...thirdPartyOrdered,
+      available: sawThirdPartyGroup || thirdPartyOrdered.primary !== null,
+    },
+    credits,
+    planSummary,
+    updatedAt: Date.now(),
+    source: 'agy-cli',
+    state: hasAnyPool ? 'connected' : 'unavailable',
+    cliResolvedPath,
+    ...(hasAnyPool ? {} : { error: typeof data.summary === 'string' ? data.summary : '当前账号未返回分段额度池' }),
+  };
+}
+
+export function staleAgySnapshot(
+  previous: AgyQuotaSnapshot | null,
+  state: AgyConnectionState,
+  error: string,
+  cliResolvedPath: string | null = previous?.cliResolvedPath ?? null,
+): AgyQuotaSnapshot {
+  return {
+    gemini: previous?.gemini ?? emptyAgyPool(),
+    thirdParty: previous?.thirdParty ?? emptyAgyPool(),
+    credits: previous?.credits ?? null,
+    planSummary: previous?.planSummary ?? null,
+    updatedAt: previous?.updatedAt ?? null,
+    source: previous?.updatedAt != null ? 'cache' : 'none',
+    state,
+    cliResolvedPath,
     error,
   };
 }

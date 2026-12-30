@@ -3,15 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Codex 额度</title>
+    <title>AI 额度</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <main id="app" class="widget-shell">
-      <section id="compact-view" class="compact-view drag-region" aria-label="Codex 额度概览">
-        <div class="compact-providers">
-          <div id="compact-codex" class="compact-provider compact-codex">
-            <span class="compact-provider-label">Codex 额度</span>
+      <section id="compact-view" class="compact-view drag-region" aria-label="AI 额度概览">
+        <header class="compact-topbar">
+          <div class="compact-brand">
+            <span id="compact-status" class="status-dot" title="连接状态"></span>
+            <span class="compact-brand-title">AI 额度</span>
+          </div>
+          <div class="compact-actions no-drag">
+            <button id="compact-refresh-button" class="icon-button refresh-btn" type="button" title="刷新额度" aria-label="刷新额度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+            <button id="dock-button" class="icon-button" type="button" title="收回圆球" aria-label="收回圆球"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="16" r="3.5"/><path d="m19 5-7 7m0-5v5h5"/></svg></button>
+            <button id="compact-settings-button" class="icon-button" type="button" title="偏好设置" aria-label="偏好设置"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button>
+            <button id="expand-button" class="icon-button" type="button" title="展开详情" aria-label="展开详情"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg></button>
+          </div>
+        </header>
+
+        <div id="compact-grid" class="compact-providers">
+          <div id="compact-codex" class="compact-provider compact-codex no-drag" role="button" tabindex="0" data-provider="codex" title="点击查看 Codex 详情">
+            <div class="compact-provider-head">
+              <svg class="provider-icon provider-icon-codex" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2.5"/><path d="M5.2 6.3 7.4 8 5.2 9.7"/><path d="M8.7 9.7h2.2"/></svg>
+              <span id="compact-codex-title" class="compact-provider-label">Codex</span>
+            </div>
             <div class="compact-rings-row">
               <div id="compact-primary-window" class="compact-ring-item">
                 <div class="quota-ring" aria-label="5小时额度">
@@ -29,23 +45,67 @@
               </div>
             </div>
           </div>
-          <span id="compact-provider-separator" class="compact-provider-separator hidden" aria-hidden="true"></span>
-          <div id="compact-deepseek" class="compact-provider compact-deepseek hidden">
-            <span class="compact-provider-label">DeepSeek</span>
+
+          <div id="compact-gemini" class="compact-provider compact-gemini no-drag hidden" role="button" tabindex="0" data-provider="gemini" title="点击查看 Gemini 详情">
+            <div class="compact-provider-head">
+              <svg class="provider-icon provider-icon-gemini" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6C8.55 5.15 10.85 7.45 14.4 8 10.85 8.55 8.55 10.85 8 14.4 7.45 10.85 5.15 8.55 1.6 8 5.15 7.45 7.45 5.15 8 1.6Z"/></svg>
+              <span id="compact-gemini-title" class="compact-provider-label">Gemini</span>
+            </div>
+            <div class="compact-rings-row">
+              <div id="compact-gemini-primary-window" class="compact-ring-item">
+                <div class="quota-ring" aria-label="Gemini 5小时额度">
+                  <svg viewBox="0 0 44 44" aria-hidden="true"><circle class="ring-track" cx="22" cy="22" r="18"></circle><circle id="compact-gemini-primary-ring" class="ring-value" cx="22" cy="22" r="18"></circle></svg>
+                  <strong id="compact-gemini-primary-value">--</strong>
+                </div>
+                <span id="compact-gemini-primary-label">5小时</span>
+              </div>
+              <div id="compact-gemini-secondary-window" class="compact-ring-item hidden">
+                <div class="quota-ring" aria-label="Gemini 1周额度">
+                  <svg viewBox="0 0 44 44" aria-hidden="true"><circle class="ring-track" cx="22" cy="22" r="18"></circle><circle id="compact-gemini-secondary-ring" class="ring-value" cx="22" cy="22" r="18"></circle></svg>
+                  <strong id="compact-gemini-secondary-value">--</strong>
+                </div>
+                <span id="compact-gemini-secondary-label">1周</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="compact-thirdparty" class="compact-provider compact-thirdparty no-drag hidden" role="button" tabindex="0" data-provider="geminiThirdParty" title="点击查看 Gemini的第三方详情">
+            <div class="compact-provider-head">
+              <svg class="provider-icon provider-icon-thirdparty" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.1 13.4 5.2 8 8.3 2.6 5.2Z"/><path d="M2.6 8.3 8 11.4 13.4 8.3"/><path d="M2.6 11.1 8 14.2 13.4 11.1"/></svg>
+              <span id="compact-thirdparty-title" class="compact-provider-label">Gemini的第三方</span>
+            </div>
+            <div class="compact-rings-row">
+              <div id="compact-thirdparty-primary-window" class="compact-ring-item">
+                <div class="quota-ring" aria-label="Gemini的第三方 5小时额度">
+                  <svg viewBox="0 0 44 44" aria-hidden="true"><circle class="ring-track" cx="22" cy="22" r="18"></circle><circle id="compact-thirdparty-primary-ring" class="ring-value" cx="22" cy="22" r="18"></circle></svg>
+                  <strong id="compact-thirdparty-primary-value">--</strong>
+                </div>
+                <span id="compact-thirdparty-primary-label">5小时</span>
+              </div>
+              <div id="compact-thirdparty-secondary-window" class="compact-ring-item hidden">
+                <div class="quota-ring" aria-label="Gemini的第三方 1周额度">
+                  <svg viewBox="0 0 44 44" aria-hidden="true"><circle class="ring-track" cx="22" cy="22" r="18"></circle><circle id="compact-thirdparty-secondary-ring" class="ring-value" cx="22" cy="22" r="18"></circle></svg>
+                  <strong id="compact-thirdparty-secondary-value">--</strong>
+                </div>
+                <span id="compact-thirdparty-secondary-label">1周</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="compact-deepseek" class="compact-provider compact-deepseek no-drag hidden" role="button" tabindex="0" data-provider="deepseek" title="点击查看 DeepSeek 详情">
+            <div class="compact-provider-head">
+              <svg class="provider-icon provider-icon-deepseek" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M5.1 9.4c1.2-2.6 4.6-2.6 5.8 0"/><circle cx="9.7" cy="6.6" r="0.9" fill="currentColor" stroke="none"/></svg>
+              <span class="compact-provider-label">DeepSeek</span>
+            </div>
             <strong id="compact-deepseek-balance">¥ --</strong>
           </div>
         </div>
-        <div class="compact-actions no-drag">
-          <span id="compact-status" class="status-dot" title="连接状态"></span>
-          <button id="dock-button" class="icon-button" type="button" title="收回圆球" aria-label="收回圆球"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="16" r="3.5"/><path d="m19 5-7 7m0-5v5h5"/></svg></button>
-          <button id="compact-settings-button" class="icon-button" title="偏好设置" aria-label="偏好设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3-.6 2.3-2 .9-2.1-.7-2 3.4 1.6 1.7v2.8l-1.6 1.7 2 3.4 2.1-.7 2 .9L9 21h4l.6-2.3 2-.9 2.1.7 2-3.4-1.6-1.7v-2.8l1.6-1.7-2-3.4-2.1.7-2-.9L13 3Z"/><circle cx="11" cy="12" r="3"/></svg></button>
-          <button id="expand-button" class="icon-button" title="展开详情" aria-label="展开详情"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg></button>
-        </div>
+
         <span id="compact-width-handle" class="compact-width-handle no-drag" title="左右拖动调整宽度" aria-hidden="true"></span>
         <span id="compact-resize-handle" class="compact-resize-handle no-drag" title="拖动等比缩放" aria-hidden="true"></span>
       </section>
 
-      <button id="docked-view" class="docked-view hidden" type="button" aria-label="Codex 5 小时额度 · 展开迷你条">
+      <button id="docked-view" class="docked-view hidden" type="button" aria-label="AI 额度 · 展开迷你块">
         <span id="docked-codex" class="docked-readout" aria-hidden="true">
           <svg class="docked-ring" viewBox="0 0 44 44"><circle class="ring-track" cx="22" cy="22" r="18"></circle><circle id="docked-ring" class="ring-value" cx="22" cy="22" r="18"></circle></svg>
           <strong id="docked-percent">--</strong>
@@ -58,45 +118,117 @@
         <svg class="docked-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 9l6-6M5 3h4v4"/></svg>
       </button>
 
-      <section id="expanded-view" class="panel-view hidden" aria-label="Codex 额度详情">
+      <section id="expanded-view" class="panel-view hidden" aria-label="AI 额度详情">
         <header class="window-header drag-region">
-          <div><h1>Codex 额度</h1><p id="account-line">Plus · 剩余用量</p></div>
+          <div><h1 id="expanded-title">AI 额度</h1><p id="account-line">剩余用量</p></div>
           <div class="window-actions no-drag">
-            <button id="expanded-compact-button" class="icon-button" title="返回迷你条" aria-label="返回迷你条">↙</button>
-            <button id="expanded-settings-button" class="icon-button" title="偏好设置" aria-label="偏好设置">⚙</button>
-            <button id="minimize-button" class="icon-button" title="最小化到任务栏" aria-label="最小化到任务栏">−</button>
-            <button id="close-button" class="icon-button" title="关闭窗口并驻留托盘" aria-label="关闭窗口并驻留托盘">×</button>
+            <button id="expanded-compact-button" class="icon-button" type="button" title="返回迷你块" aria-label="返回迷你块"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M17 17H7V7"/></svg></button>
+            <button id="expanded-settings-button" class="icon-button" type="button" title="偏好设置" aria-label="偏好设置"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button>
+            <button id="minimize-button" class="icon-button" type="button" title="最小化到任务栏" aria-label="最小化到任务栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+            <button id="close-button" class="icon-button" type="button" title="关闭窗口并驻留托盘" aria-label="关闭窗口并驻留托盘"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
           </div>
         </header>
         <div class="quota-content">
-          <div id="expanded-codex-content">
+          <div id="expanded-codex-content" class="provider-section">
+            <div id="codex-section-header" class="section-header hidden">
+              <span class="section-badge"><svg class="provider-icon provider-icon-codex" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2.5"/><path d="M5.2 6.3 7.4 8 5.2 9.7"/><path d="M8.7 9.7h2.2"/></svg><span>Codex 额度</span></span>
+              <span id="codex-section-meta" class="section-meta"></span>
+            </div>
             <article id="primary-window" class="quota-card"><div class="quota-row"><strong id="primary-label">5小时</strong><strong id="primary-percent" class="quota-percent">--</strong></div><div class="progress-track"><div id="primary-progress" class="progress-fill"></div></div><p id="primary-reset" class="muted">等待数据</p></article>
             <div id="quota-divider" class="divider"></div>
             <article id="secondary-window" class="quota-card"><div class="quota-row"><strong id="secondary-label">1周</strong><strong id="secondary-percent" class="quota-percent">--</strong></div><div class="progress-track secondary"><div id="secondary-progress" class="progress-fill"></div></div><p id="secondary-reset" class="muted">等待数据</p></article>
             <p id="reset-count" class="muted quota-reset-count">—</p>
           </div>
-          <article id="expanded-deepseek-card" class="deepseek-card hidden"><div class="quota-row"><strong>DeepSeek 余额</strong><strong id="deepseek-balance" class="quota-percent">¥ --</strong></div><p id="deepseek-status" class="muted">等待数据</p></article>
+
+          <div id="expanded-gemini-content" class="provider-section hidden">
+            <div class="section-header">
+              <span class="section-badge"><svg class="provider-icon provider-icon-gemini" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6C8.55 5.15 10.85 7.45 14.4 8 10.85 8.55 8.55 10.85 8 14.4 7.45 10.85 5.15 8.55 1.6 8 5.15 7.45 7.45 5.15 8 1.6Z"/></svg><span>Gemini 模型</span></span>
+              <span id="gemini-section-meta" class="section-meta">等待数据</span>
+            </div>
+            <article id="gemini-primary-window" class="quota-card"><div class="quota-row"><strong id="gemini-primary-label">5小时</strong><strong id="gemini-primary-percent" class="quota-percent">--</strong></div><div class="progress-track"><div id="gemini-primary-progress" class="progress-fill"></div></div><p id="gemini-primary-reset" class="muted">等待数据</p></article>
+            <div id="gemini-quota-divider" class="divider"></div>
+            <article id="gemini-secondary-window" class="quota-card"><div class="quota-row"><strong id="gemini-secondary-label">1周</strong><strong id="gemini-secondary-percent" class="quota-percent">--</strong></div><div class="progress-track secondary"><div id="gemini-secondary-progress" class="progress-fill"></div></div><p id="gemini-secondary-reset" class="muted">等待数据</p></article>
+            <p id="gemini-credits-line" class="muted quota-reset-count hidden"></p>
+            <p id="gemini-hint-line" class="muted provider-hint hidden"></p>
+          </div>
+
+          <div id="expanded-thirdparty-content" class="provider-section hidden">
+            <div class="section-header">
+              <span class="section-badge"><svg class="provider-icon provider-icon-thirdparty" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.1 13.4 5.2 8 8.3 2.6 5.2Z"/><path d="M2.6 8.3 8 11.4 13.4 8.3"/><path d="M2.6 11.1 8 14.2 13.4 11.1"/></svg><span>Gemini的第三方 (Claude/GPT)</span></span>
+              <span id="thirdparty-section-meta" class="section-meta">等待数据</span>
+            </div>
+            <article id="thirdparty-primary-window" class="quota-card"><div class="quota-row"><strong id="thirdparty-primary-label">5小时</strong><strong id="thirdparty-primary-percent" class="quota-percent">--</strong></div><div class="progress-track"><div id="thirdparty-primary-progress" class="progress-fill"></div></div><p id="thirdparty-primary-reset" class="muted">等待数据</p></article>
+            <div id="thirdparty-quota-divider" class="divider"></div>
+            <article id="thirdparty-secondary-window" class="quota-card"><div class="quota-row"><strong id="thirdparty-secondary-label">1周</strong><strong id="thirdparty-secondary-percent" class="quota-percent">--</strong></div><div class="progress-track secondary"><div id="thirdparty-secondary-progress" class="progress-fill"></div></div><p id="thirdparty-secondary-reset" class="muted">等待数据</p></article>
+            <p id="thirdparty-hint-line" class="muted provider-hint hidden"></p>
+          </div>
+
+          <article id="expanded-deepseek-card" class="provider-section deepseek-card hidden">
+            <div class="quota-row"><strong class="deepseek-title-row"><svg class="provider-icon provider-icon-deepseek" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M5.1 9.4c1.2-2.6 4.6-2.6 5.8 0"/><circle cx="9.7" cy="6.6" r="0.9" fill="currentColor" stroke="none"/></svg><span>DeepSeek 余额</span></strong><strong id="deepseek-balance" class="quota-percent">¥ --</strong></div>
+            <p id="deepseek-status" class="muted">等待数据</p>
+          </article>
         </div>
-        <footer class="panel-footer"><div class="connection"><span id="footer-status" class="status-dot"></span><span id="updated-line">等待连接</span></div><div><button id="refresh-button" class="icon-button" title="刷新">⟳</button></div></footer>
+        <footer class="panel-footer"><div class="connection"><span id="footer-status" class="status-dot"></span><span id="updated-line">等待连接</span></div><div><button id="refresh-button" class="icon-button refresh-btn" type="button" title="刷新" aria-label="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button></div></footer>
       </section>
 
       <section id="settings-view" class="panel-view settings-view hidden" aria-label="偏好设置">
-        <header class="window-header drag-region"><div><h1>偏好设置</h1></div><div class="window-actions no-drag"><button id="settings-compact-button" class="icon-button" title="返回迷你条" aria-label="返回迷你条">↙</button><button id="settings-minimize-button" class="icon-button" title="最小化到任务栏" aria-label="最小化到任务栏">−</button><button id="settings-close-button" class="icon-button" title="关闭窗口并驻留托盘" aria-label="关闭窗口并驻留托盘">×</button></div></header>
-        <div id="general-tab" class="settings-tab">
-          <label class="setting-row"><span>开机启动</span><input id="startup-toggle" type="checkbox" /></label>
-          <label class="setting-row"><span>迷你模式</span><input id="compact-toggle" type="checkbox" /></label>
-          <label class="setting-row"><span>浮于窗口上方</span><input id="pin-toggle" type="checkbox" /></label>
-          <label class="setting-row"><span>刷新间隔</span><select id="interval-select"><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option><option value="300">5 分钟</option></select></label>
-          <label class="setting-row"><span>外观</span><select id="theme-select"><option value="light">浅色</option><option value="dark">深色</option><option value="system">系统</option></select></label>
-          <label class="setting-row"><span>额度类型</span><select id="quota-source-select"><option value="codex">仅 Codex</option><option value="deepseek">仅 DeepSeek</option><option value="both">两者并排</option></select></label>
-          <div class="deepseek-key-setting">
-            <label for="deepseek-key-input">DeepSeek API Key</label>
-            <div class="deepseek-key-controls"><input id="deepseek-key-input" type="password" autocomplete="off" placeholder="填写后保存到本机" /><button id="deepseek-save-button" class="small-button">保存</button><button id="deepseek-clear-button" class="small-button">清除</button></div>
-            <small id="deepseek-key-status">未设置</small>
+        <header class="window-header drag-region">
+          <div><h1>偏好设置</h1></div>
+          <div class="window-actions no-drag">
+            <button id="settings-compact-button" class="icon-button" type="button" title="切换到迷你块" aria-label="切换到迷你块"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M17 17H7V7"/></svg></button>
+            <button id="settings-minimize-button" class="icon-button" type="button" title="最小化到任务栏" aria-label="最小化到任务栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+            <button id="settings-close-button" class="icon-button" type="button" title="关闭窗口并驻留托盘" aria-label="关闭窗口并驻留托盘"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
           </div>
-          <div class="account-box"><strong id="settings-account">未连接</strong><span>仅读取额度 · 不会把登录信息保存到组件</span></div>
+        </header>
+        <div id="general-tab" class="settings-tab">
+          <div class="settings-card">
+            <div class="setting-row theme-setting-row">
+              <span>外观</span>
+              <div id="theme-segmented" class="segmented-control" role="radiogroup" aria-label="外观" data-value="system">
+                <span class="segment-thumb" aria-hidden="true"></span>
+                <button type="button" class="segment-option" role="radio" data-theme-value="light" aria-checked="false">浅色</button>
+                <button type="button" class="segment-option" role="radio" data-theme-value="dark" aria-checked="false">深色</button>
+                <button type="button" class="segment-option" role="radio" data-theme-value="system" aria-checked="true">系统</button>
+              </div>
+            </div>
+            <label class="setting-row"><span>刷新间隔</span><select id="interval-select"><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option><option value="300">5 分钟</option></select></label>
+            <label class="setting-row"><span>开机启动</span><input id="startup-toggle" type="checkbox" /></label>
+            <label class="setting-row"><span>启动时默认迷你块</span><input id="compact-toggle" type="checkbox" /></label>
+            <label class="setting-row"><span>详情页浮于窗口上方</span><input id="pin-toggle" type="checkbox" /></label>
+          </div>
+
+          <div class="settings-card sources-group" role="group" aria-label="显示额度">
+            <div class="sources-group-title"><span>显示额度</span><small>至少开启 1 项</small></div>
+            <label class="setting-row sub-setting-row"><span>Codex 额度</span><input id="source-codex-toggle" type="checkbox" /></label>
+            <label class="setting-row sub-setting-row"><span>Gemini 模型</span><input id="source-gemini-toggle" type="checkbox" /></label>
+            <label class="setting-row sub-setting-row"><span>Gemini的第三方 (Claude/GPT)</span><input id="source-thirdparty-toggle" type="checkbox" /></label>
+            <label class="setting-row sub-setting-row"><span>DeepSeek 余额</span><input id="source-deepseek-toggle" type="checkbox" /></label>
+          </div>
+
+          <div class="settings-card">
+            <div id="agy-cli-setting" class="deepseek-key-setting">
+              <div class="setting-inline-head">
+                <label for="agy-path-input">Antigravity CLI (agy)</label>
+                <button id="agy-copy-install-button" type="button" class="small-button accent-ghost">复制安装命令</button>
+              </div>
+              <div class="deepseek-key-controls">
+                <input id="agy-path-input" type="text" autocomplete="off" placeholder="留空自动扫描，或填写 agy.exe 路径" />
+                <button id="agy-path-save-button" type="button" class="small-button">保存</button>
+                <button id="agy-path-clear-button" type="button" class="small-button">自动</button>
+              </div>
+              <small id="agy-cli-status">正在检测本机 agy CLI…</small>
+            </div>
+
+            <div class="deepseek-key-setting">
+              <label for="deepseek-key-input">DeepSeek API Key</label>
+              <div class="deepseek-key-controls"><input id="deepseek-key-input" type="password" autocomplete="off" placeholder="填写后保存到本机" /><button id="deepseek-save-button" type="button" class="small-button">保存</button><button id="deepseek-clear-button" type="button" class="small-button">清除</button></div>
+              <small id="deepseek-key-status">未设置</small>
+            </div>
+
+            <div class="account-box"><strong id="settings-account">未连接</strong><span>复用本机 Codex / agy 登录态 · 不保存任何 OAuth 凭据</span></div>
+          </div>
         </div>
-        <footer class="settings-footer"><button id="back-button" class="text-button">‹ 返回额度</button><button id="quit-button" class="text-button">退出组件</button></footer>
+        <footer class="settings-footer"><button id="back-button" type="button" class="text-button">‹ 返回额度</button><button id="quit-button" type="button" class="text-button">退出组件</button></footer>
       </section>
     </main>
     <script src="./renderer.js"></script>

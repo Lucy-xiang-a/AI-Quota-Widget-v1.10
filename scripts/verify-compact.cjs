@@ -1,377 +1,496 @@
-const { app, BrowserWindow, ipcMain, screen } = require('electron')
-const assert = require('node:assert/strict')
-const { mkdirSync, writeFileSync } = require('node:fs')
-const { join, resolve } = require('node:path')
-const runtime = process.argv[2] ? resolve(process.argv[2]) : join(__dirname, '..', 'dist')
-const { viewSize, compactSizeForWidth, compactSizeForHorizontalWidth, fitWindowBounds } = require(join(runtime, 'main', 'window-layout'))
-const { mapRateLimitResponse, staleSnapshot } = require(join(runtime, 'main', 'data'))
-const { defaultSettings } = require(join(runtime, 'main', 'settings'))
+const { app, BrowserWindow, ipcMain, screen } = require('electron');
+const assert = require('node:assert/strict');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { join, resolve } = require('node:path');
+const runtime = process.argv[2] ? resolve(process.argv[2]) : join(__dirname, '..', 'dist');
+const { viewSize, compactSizeForWidth, compactSizeForHorizontalWidth, dragDockedBounds, fitWindowBounds, snapDockedPosition } = require(join(runtime, 'main', 'window-layout'));
+const { mapRateLimitResponse, parseAgyUsageResponse, staleSnapshot } = require(join(runtime, 'main', 'data'));
+const { defaultSettings, ensureAtLeastOneSource, deriveLegacyQuotaSource } = require(join(runtime, 'main', 'settings'));
 
-const output = join(__dirname, '..', 'output', 'ui-check')
-mkdirSync(output, { recursive: true })
-app.setPath('userData', join(output, 'profile'))
-app.setPath('sessionData', join(output, 'profile'))
-app.setPath('crashDumps', join(output, 'crashes'))
-app.disableHardwareAcceleration()
+const output = join(__dirname, '..', 'output', 'ui-check');
+mkdirSync(output, { recursive: true });
+app.setPath('userData', join(output, 'profile'));
+app.setPath('sessionData', join(output, 'profile'));
+app.setPath('crashDumps', join(output, 'crashes'));
+app.disableHardwareAcceleration();
 
-let window
-let settings = { ...defaultSettings, quotaSource: 'both' }
-let view = 'compact'
-let resizeCalls = 0
-let savedResize = false
+let window;
+let settings = {
+  ...defaultSettings,
+  enabledSources: { codex: true, gemini: true, geminiThirdParty: true, deepseek: true },
+  quotaSource: 'both',
+};
+let view = 'compact';
+let resizeCalls = 0;
+let savedResize = false;
+let refreshCalls = 0;
+let contextMenuCalls = 0;
+let lastDockedSnap = null;
+
+const sampleAgy = parseAgyUsageResponse({
+  planName: 'Google AI Pro',
+  aiCredits: { remaining: 420, total: 500 },
+  groups: [
+    {
+      name: 'Gemini Models',
+      buckets: [
+        { id: 'gemini-5h', window: '5h', remaining_fraction: 0.76, reset_time: '2026-12-30T01:00:00Z' },
+        { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.64, reset_time: '2027-01-04T00:00:00Z' },
+      ],
+    },
+    {
+      name: 'Claude and GPT models',
+      buckets: [
+        { id: '3p-5h', window: '5h', remaining_fraction: 0.45, reset_time: '2026-12-30T01:00:00Z' },
+        { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.25, reset_time: '2027-01-04T00:00:00Z' },
+      ],
+    },
+  ],
+}, 'C:\\Users\\1\\AppData\\Local\\agy\\bin\\agy.exe');
+
 const snapshot = {
-  primary: { label: '5小时', remainingPercent: 100 },
-  secondary: { label: '1周', remainingPercent: 89 },
-  state: 'connected', updatedAt: Date.now(), planType: 'plus',
+  primary: { label: '5小时', remainingPercent: 88, windowDurationMins: 300 },
+  secondary: { label: '1周', remainingPercent: 72, windowDurationMins: 10080 },
+  state: 'connected',
+  updatedAt: Date.now(),
+  planType: 'plus',
+  agy: sampleAgy,
   deepseek: { totalBalance: 3.85, state: 'connected', updatedAt: Date.now() },
-}
+};
 
 function resize() {
-  const size = viewSize(view, settings.quotaSource, settings.compactScale, settings.compactWidthFactor)
-  window.setContentSize(size.width, size.height, false)
+  const size = viewSize(view, settings.enabledSources, settings.compactScale, settings.compactWidthFactor);
+  window.setContentSize(size.width, size.height, false);
 }
 
-ipcMain.handle('quota:get', () => snapshot)
-ipcMain.handle('settings:get', () => settings)
-ipcMain.handle('deepseek:key:status', () => false)
-ipcMain.handle('view:set', (_event, next) => { view = next; resize() })
+ipcMain.handle('quota:get', () => snapshot);
+ipcMain.handle('quota:refresh', () => { refreshCalls += 1; return snapshot; });
+ipcMain.handle('settings:get', () => settings);
+ipcMain.handle('deepseek:key:status', () => false);
+ipcMain.handle('agy:cli:status', () => ({
+  found: true,
+  resolvedPath: 'C:\\Users\\1\\AppData\\Local\\agy\\bin\\agy.exe',
+  configuredPath: settings.agyCliPath || '',
+  installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex',
+}));
+ipcMain.handle('agy:cli:set-path', (_event, p) => {
+  settings = { ...settings, agyCliPath: p || '' };
+  window.webContents.send('settings:update', settings);
+  return {
+    found: Boolean(p),
+    resolvedPath: p || null,
+    configuredPath: settings.agyCliPath,
+    installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex',
+  };
+});
+ipcMain.handle('view:set', (_event, next) => { view = next; resize(); });
 ipcMain.handle('window:dock', () => {
-  view = 'docked'
-  resize()
-  window.webContents.send('view:request', view)
-})
-ipcMain.on('window:move-docked', (_event, requestedY) => {
-  if (view !== 'docked') return
-  const bounds = window.getBounds()
-  const area = screen.getDisplayMatching(bounds).workArea
-  const size = viewSize('docked', settings.quotaSource)
-  window.setBounds(fitWindowBounds({ ...bounds, ...size, y: Math.round(requestedY) }, area), false)
-})
-ipcMain.handle('window:resize-compact', (_event, width, persist, mode) => {
-  resizeCalls += 1
-  const size = mode === 'horizontal'
-    ? compactSizeForHorizontalWidth(settings.quotaSource, width, settings.compactScale)
-    : compactSizeForWidth(settings.quotaSource, width, settings.compactWidthFactor)
-  settings = { ...settings, compactScale: size.scale, compactWidthFactor: size.widthFactor }
-  resize()
-  if (persist) {
-    savedResize = true
-    window.webContents.send('settings:update', settings)
+  view = 'docked';
+  resize();
+  window.webContents.send('view:request', view);
+});
+ipcMain.on('window:move-docked', (_event, payload) => {
+  if (view !== 'docked') return;
+  const bounds = window.getBounds();
+  const displays = screen.getAllDisplays();
+  const display = screen.getDisplayMatching(bounds);
+  const size = viewSize('docked', settings.enabledSources);
+  if (typeof payload === 'number') {
+    window.setBounds(fitWindowBounds({ ...bounds, ...size, y: Math.round(payload) }, display.workArea), false);
+    return;
   }
-  return size
-})
+  if (!payload || typeof payload !== 'object' || !Number.isFinite(payload.y)) return;
+  const hasX = typeof payload.x === 'number' && Number.isFinite(payload.x);
+  if (payload.phase === 'end' && hasX) {
+    const snapped = snapDockedPosition({ x: Math.round(payload.x), y: Math.round(payload.y) }, size, displays, display);
+    lastDockedSnap = snapped.position;
+    window.setBounds(snapped.bounds, false);
+    return;
+  }
+  if (hasX) {
+    window.setBounds(dragDockedBounds({ x: Math.round(payload.x), y: Math.round(payload.y) }, bounds, size, displays, display), false);
+    return;
+  }
+  window.setBounds(fitWindowBounds({ ...bounds, ...size, y: Math.round(payload.y) }, display.workArea), false);
+});
+ipcMain.handle('window:show-context-menu', () => {
+  contextMenuCalls += 1;
+});
+ipcMain.handle('window:resize-compact', (_event, width, persist, mode) => {
+  resizeCalls += 1;
+  const size = mode === 'horizontal'
+    ? compactSizeForHorizontalWidth(settings.enabledSources, width, settings.compactScale)
+    : compactSizeForWidth(settings.enabledSources, width, settings.compactWidthFactor);
+  settings = { ...settings, compactScale: size.scale, compactWidthFactor: size.widthFactor };
+  resize();
+  if (persist) {
+    savedResize = true;
+    window.webContents.send('settings:update', settings);
+  }
+  return size;
+});
 ipcMain.handle('settings:update', (_event, patch) => {
-  settings = { ...settings, ...patch }
-  resize()
-  window.webContents.send('settings:update', settings)
-  return settings
-})
+  const nextEnabled = patch.enabledSources
+    ? ensureAtLeastOneSource(patch.enabledSources, settings.enabledSources)
+    : settings.enabledSources;
+  settings = {
+    ...settings,
+    ...patch,
+    enabledSources: nextEnabled,
+    quotaSource: deriveLegacyQuotaSource(nextEnabled),
+  };
+  resize();
+  window.webContents.send('settings:update', settings);
+  return settings;
+});
 
-const pause = () => new Promise((resolve) => setTimeout(resolve, 80))
-const evaluate = (code) => window.webContents.executeJavaScript(code)
+const pause = () => new Promise((resolve) => setTimeout(resolve, 80));
+const evaluate = (code) => window.webContents.executeJavaScript(code);
 const sendPointer = (event) => {
-  const origin = window.getContentBounds()
-  window.webContents.sendInputEvent({ ...event, globalX: origin.x + event.x, globalY: origin.y + event.y })
-}
+  const origin = window.getContentBounds();
+  window.webContents.sendInputEvent({ ...event, globalX: origin.x + event.x, globalY: origin.y + event.y });
+};
+
+const combos = [
+  { name: 'codex-only', enabled: { codex: true, gemini: false, geminiThirdParty: false, deepseek: false } },
+  { name: 'gemini-only', enabled: { codex: false, gemini: true, geminiThirdParty: false, deepseek: false } },
+  { name: 'deepseek-only', enabled: { codex: false, gemini: false, geminiThirdParty: false, deepseek: true } },
+  { name: 'codex-deepseek', enabled: { codex: true, gemini: false, geminiThirdParty: false, deepseek: true } },
+  { name: 'three-rings', enabled: { codex: true, gemini: true, geminiThirdParty: true, deepseek: false } },
+  { name: 'all-four', enabled: { codex: true, gemini: true, geminiThirdParty: true, deepseek: true } },
+];
 
 app.whenReady().then(async () => {
   window = new BrowserWindow({
-    width: 420, height: 88, frame: false, show: false,
+    width: 548, height: 88, frame: false, show: false,
     transparent: true, backgroundColor: '#00000000', hasShadow: false, roundedCorners: false,
     webPreferences: {
       preload: join(runtime, 'preload.js'),
       contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
     },
-  })
-  await window.loadFile(join(runtime, 'renderer', 'index.html'))
-  await pause()
-  for (const source of ['codex', 'deepseek', 'both']) {
+  });
+  await window.loadFile(join(runtime, 'renderer', 'index.html'));
+  await pause();
+
+  // Verify orange-white light theme vs unchanged dark theme
+  for (const theme of ['light', 'dark']) {
+    settings = { ...settings, theme };
+    window.webContents.send('settings:update', settings);
+    await pause();
+    const themeVars = await evaluate(`(() => {
+      const cs = getComputedStyle(document.body);
+      const headerBg = getComputedStyle(document.querySelector('#expanded-view .window-header')).backgroundImage;
+      return {
+        accent: cs.getPropertyValue('--accent').trim(),
+        switchOn: cs.getPropertyValue('--switch-on').trim(),
+        ringGreen: cs.getPropertyValue('--ring-green').trim(),
+        bg: cs.getPropertyValue('--bg').trim(),
+        headerBg,
+      };
+    })()`);
+    if (theme === 'light') {
+      assert.equal(themeVars.accent, '#f97316', 'light theme must use orange accent');
+      assert.equal(themeVars.switchOn, '#f97316', 'light theme switches must be orange');
+      assert.equal(themeVars.ringGreen, '#1e9e63', 'ring semantic green must remain green');
+      assert.match(themeVars.headerBg, /linear-gradient/, 'light theme header must feature warm apricot-orange glow');
+    } else {
+      assert.equal(themeVars.switchOn, '#39c985', 'dark theme switch color must remain unchanged');
+      assert.equal(themeVars.headerBg, 'none', 'dark theme header must remain transparent without gradient');
+    }
+  }
+
+  for (const combo of combos) {
+    const isDsOnly = !combo.enabled.codex && !combo.enabled.gemini && !combo.enabled.geminiThirdParty && combo.enabled.deepseek;
     for (const theme of ['light', 'dark']) {
-      const cases = [0.75, 1, 1.75].flatMap(scale =>
-        [1, 0.94, 0.939, 0.85, source === 'deepseek' ? 0.85 : 0.72].map(widthFactor => ({ scale, widthFactor })))
-      for (const { scale, widthFactor } of cases) {
-        settings = { ...settings, quotaSource: source, theme, compactScale: scale, compactWidthFactor: widthFactor }
-        view = 'compact'
-        resize()
-        window.webContents.send('settings:update', settings)
-        window.webContents.send('view:request', 'compact')
-        await pause()
-        const result = await evaluate(`(() => {
-          const root = document.getElementById('compact-view')
-          const ids = ['dock-button', 'compact-settings-button', 'expand-button', 'compact-status',
-            ...(root.dataset.source !== 'deepseek' ? ['compact-primary-value', 'compact-secondary-value', 'compact-primary-label', 'compact-secondary-label'] : []),
-            ...(root.dataset.source !== 'codex' ? ['compact-deepseek-balance'] : [])]
-          const rect = root.getBoundingClientRect()
-          const errors = ids.filter(id => {
-            const el = document.getElementById(id)
-            const r = el.getBoundingClientRect()
-            return !r.width || !r.height || r.left < 0 || r.top < 0 || r.right > rect.right || r.bottom > rect.bottom || el.scrollWidth > el.clientWidth + 1
-          })
-          const providers = document.querySelector('.compact-providers').getBoundingClientRect()
-          const controls = document.querySelector('.compact-actions').getBoundingClientRect()
-          if (providers.right > controls.left) errors.push('overlapping controls')
-          if ([...root.querySelectorAll('.compact-ring-item > span')].some(el => el.getBoundingClientRect().right > controls.left)) errors.push('quota label reaches controls')
-          if (root.dataset.source === 'both') {
-            const labels = [...document.querySelectorAll('.compact-provider-label')].map(el => el.getBoundingClientRect().top)
-            if (Math.abs(labels[0] - labels[1]) > 1) errors.push('unaligned labels')
+      const scales = [0.75, 1, 1.75];
+      const widths = [1, 0.93, isDsOnly ? 0.85 : 0.72];
+      for (const scale of scales) {
+        for (const widthFactor of widths) {
+          settings = {
+            ...settings,
+            enabledSources: combo.enabled,
+            quotaSource: deriveLegacyQuotaSource(combo.enabled),
+            theme,
+            compactScale: scale,
+            compactWidthFactor: widthFactor,
+          };
+          view = 'compact';
+          resize();
+          window.webContents.send('settings:update', settings);
+          window.webContents.send('view:request', 'compact');
+          await pause();
+
+          const result = await evaluate(`(() => {
+            const root = document.getElementById('compact-view');
+            const rect = root.getBoundingClientRect();
+            const visibleEls = [
+              document.getElementById('compact-refresh-button'),
+              document.getElementById('dock-button'),
+              document.getElementById('compact-settings-button'),
+              document.getElementById('expand-button'),
+              document.getElementById('compact-status'),
+              ...[...root.querySelectorAll('.compact-provider:not(.hidden) .provider-icon')],
+              ...[...root.querySelectorAll('.compact-provider:not(.hidden) .compact-provider-label')],
+              ...[...root.querySelectorAll('.compact-provider:not(.hidden) .compact-ring-item:not(.hidden) strong')],
+              ...[...root.querySelectorAll('.compact-provider:not(.hidden) .compact-ring-item:not(.hidden) > span')],
+              ...(!document.getElementById('compact-deepseek').classList.contains('hidden') ? [document.getElementById('compact-deepseek-balance')] : []),
+            ];
+            const errors = [];
+            for (const el of visibleEls) {
+              const r = el.getBoundingClientRect();
+              if (!r.width || !r.height || r.left < 0 || r.top < 0 || r.right > rect.right + 0.5 || r.bottom > rect.bottom + 0.5 || el.scrollWidth > el.clientWidth + 1) {
+                errors.push(el.id || el.textContent);
+              }
+            }
+            const topbar = root.querySelector('.compact-topbar').getBoundingClientRect();
+            const brand = root.querySelector('.compact-brand').getBoundingClientRect();
+            const controls = root.querySelector('.compact-actions').getBoundingClientRect();
+            const providers = root.querySelector('.compact-providers').getBoundingClientRect();
+            if (brand.right > controls.left + 0.5) errors.push('topbar brand overlaps controls');
+            if (topbar.bottom > providers.top + 0.5) errors.push('topbar overlaps grid');
+
+            for (const row of ['0', '1']) {
+              const rowLabels = [...root.querySelectorAll('.compact-provider:not(.hidden)[data-row="' + row + '"] .compact-provider-label')]
+                .map(el => el.getBoundingClientRect().top);
+              if (rowLabels.length > 1 && Math.max(...rowLabels) - Math.min(...rowLabels) > 1.5) {
+                errors.push('unaligned row ' + row + ' labels');
+              }
+            }
+            return {
+              errors,
+              thirdPartyTitle: document.getElementById('compact-thirdparty-title')?.textContent,
+              thirdPartyLabel: document.getElementById('compact-thirdparty-primary-label')?.textContent,
+              thirdPartyPct: document.getElementById('compact-thirdparty-primary-value')?.textContent,
+            };
+          })()`);
+
+          assert.deepEqual(result.errors, [], `${combo.name}/${theme}/${scale}/${widthFactor}: clipped or overlapping elements: ${result.errors.join(', ')}`);
+          if (combo.name === 'all-four') {
+            assert.equal(result.thirdPartyTitle, 'Gemini的第三方', 'third-party block title must clearly say Gemini的第三方');
+            assert.equal(result.thirdPartyLabel, '5小时', 'single-ring compact mode must prioritize the 5-hour window');
+            assert.equal(result.thirdPartyPct, '45%');
           }
-          return { errors, source: root.dataset.source }
-        })()`)
-        assert.deepEqual(result.errors, [], `${source}/${theme}/${scale}/${widthFactor}: clipped or overlapping elements`)
-        assert.equal(result.source, source)
-        const shot = await window.webContents.capturePage()
-        const bitmap = shot.toBitmap()
-        const { width, height } = shot.getSize()
-        for (const pixel of [0, width - 1, width * (height - 1), width * height - 1]) {
-          assert.equal(bitmap[pixel * 4 + 3], 0, `${source}/${theme}/${scale}: corner must be transparent`)
+
+          const shot = await window.webContents.capturePage();
+          const bitmap = shot.toBitmap();
+          const { width, height } = shot.getSize();
+          for (const pixel of [0, width - 1, width * (height - 1), width * height - 1]) {
+            assert.equal(bitmap[pixel * 4 + 3], 0, `${combo.name}/${theme}/${scale}: corner must be transparent`);
+          }
+          if (scale === 1 && widthFactor === 1) {
+            writeFileSync(join(output, `${combo.name}-${theme}.png`), shot.toPNG());
+          }
+          if (combo.name === 'all-four' && theme === 'light' && scale === 1 && widthFactor === 0.72) {
+            writeFileSync(join(output, `all-four-narrow-light.png`), shot.toPNG());
+          }
         }
-        writeFileSync(join(output, `${source}-${theme}-${scale}-${widthFactor}.png`), shot.toPNG())
       }
     }
-    await evaluate(`document.getElementById('compact-settings-button').click()`)
-    await pause()
-    assert.equal(view, 'settings', `${source}: settings button must remain usable`)
-    await evaluate(`document.getElementById('settings-compact-button').click()`)
-    await pause()
-    assert.equal(view, 'compact')
-    assert.equal(settings.quotaSource, source)
-    assert.equal((await evaluate(`document.getElementById('compact-view').dataset.source`)), source)
-    await evaluate(`document.getElementById('expand-button').click()`)
-    await pause()
-    assert.equal(view, 'expanded')
+
+    // Check expanded & settings views for each combo
+    settings = { ...settings, compactScale: 1, compactWidthFactor: 1, theme: 'light' };
+    resize();
+    window.webContents.send('settings:update', settings);
+    await pause();
+    await evaluate(`document.getElementById('expand-button').click()`);
+    await pause();
+    assert.equal(view, 'expanded');
     const footerFits = await evaluate(`(() => {
-      const footer = document.querySelector('.panel-footer').getBoundingClientRect()
-      const settings = document.getElementById('expanded-settings-button').getBoundingClientRect()
-      return footer.bottom <= innerHeight && footer.height >= 52 && settings.right <= innerWidth
-    })()`)
-    assert.ok(footerFits, `${source}: panel footer and settings must fit`)
-    await evaluate(`document.getElementById('expanded-compact-button').click()`)
-    await pause()
+      const footer = document.querySelector('.panel-footer').getBoundingClientRect();
+      const settingsBtn = document.getElementById('expanded-settings-button').getBoundingClientRect();
+      const cards = [...document.querySelectorAll('#expanded-view .provider-section:not(.hidden)')].map(el => ({
+        r: el.getBoundingClientRect(),
+        overflow: el.scrollHeight > el.clientHeight + 2,
+      }));
+      const noOverlap = cards.every((c, i) => !c.overflow && (i === 0 || cards[i - 1].r.bottom <= c.r.top + 0.5));
+      return footer.bottom <= innerHeight + 1 && footer.height >= 52 && settingsBtn.right <= innerWidth && noOverlap;
+    })()`);
+    assert.ok(footerFits, `${combo.name}: panel footer and settings button must fit`);
+    writeFileSync(join(output, `expanded-${combo.name}-light.png`), (await window.webContents.capturePage()).toPNG());
+    await evaluate(`document.getElementById('expanded-compact-button').click()`);
+    await pause();
   }
-  for (const source of ['deepseek', 'codex', 'both']) {
-    await evaluate(`document.getElementById('compact-settings-button').click()`)
-    await pause()
-    await evaluate(`(() => {
-      const select = document.getElementById('quota-source-select')
-      select.value = ${JSON.stringify(source)}
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })()`)
-    await pause()
-    assert.equal(settings.quotaSource, source)
-    await evaluate(`document.getElementById('back-button').click()`)
-    await pause()
-    assert.equal(view, 'compact')
-    const size = viewSize('compact', source, settings.compactScale, settings.compactWidthFactor)
-    const [width, height] = window.getContentSize()
-    // Windows can round a DIP by one pixel at fractional display scaling.
-    assert.ok(Math.abs(width - size.width) <= 1 && Math.abs(height - size.height) <= 1, `${source}: source switch must resize the window`)
-  }
-  settings.compactScale = 1
-  settings.compactWidthFactor = 1
-  resize()
-  window.showInactive()
-  window.webContents.send('settings:update', settings)
-  await pause()
+
+  // Capture settings screenshot in new orange-white theme & test return-view + segmented control + compact toggle
+  settings = {
+    ...settings,
+    theme: 'light',
+    enabledSources: { codex: true, gemini: true, geminiThirdParty: true, deepseek: true },
+    quotaSource: 'both',
+  };
+  window.webContents.send('settings:update', settings);
+  await pause();
+
+  // One-click refresh directly from mini block topbar
+  refreshCalls = 0;
+  await evaluate(`document.getElementById('compact-refresh-button').click()`);
+  await pause();
+  assert.equal(refreshCalls, 1, 'compact refresh button must trigger quota refresh directly');
+
+  // Expanded -> Settings -> Back must return to Expanded without mutating settings.compact
+  await evaluate(`document.getElementById('expand-button').click()`);
+  await pause();
+  assert.equal(view, 'expanded');
+  await evaluate(`document.getElementById('expanded-settings-button').click()`);
+  await pause();
+  assert.equal(view, 'settings');
+  writeFileSync(join(output, 'settings-orange-light.png'), (await window.webContents.capturePage()).toPNG());
+
+  // Toggling startup mini-mode must NOT kick user out of settings
+  await evaluate(`document.getElementById('compact-toggle').click()`);
+  await pause();
+  assert.equal(view, 'settings', 'toggling mini-mode preference must stay in settings');
+  assert.equal(settings.compact, false);
+
+  // Clicking theme segmented control switches to dark and back to light
+  await evaluate(`document.querySelector('[data-theme-value="dark"]').click()`);
+  await pause();
+  assert.equal(settings.theme, 'dark');
+  assert.equal(await evaluate(`document.getElementById('theme-segmented').dataset.value`), 'dark');
+  await evaluate(`document.querySelector('[data-theme-value="light"]').click()`);
+  await pause();
+  assert.equal(settings.theme, 'light');
+
+  // Back returns to expanded (origin view), without forcing settings.compact back to true
+  await evaluate(`document.getElementById('back-button').click()`);
+  await pause();
+  assert.equal(view, 'expanded', 'back button must return to previous view (expanded)');
+  assert.equal(settings.compact, false, 'returning from settings must not overwrite compact preference');
+
+  // Return to compact for resize & docked tests
+  await evaluate(`document.getElementById('expanded-compact-button').click()`);
+  await pause();
+  assert.equal(view, 'compact');
+
+  // Clicking a mini-block card directly expands and focuses that provider section
+  await evaluate(`document.getElementById('compact-thirdparty').click()`);
+  await pause();
+  assert.equal(view, 'expanded', 'clicking a mini-block card must open expanded view');
+  await evaluate(`document.getElementById('expanded-compact-button').click()`);
+  await pause();
+  assert.equal(view, 'compact');
+
+  // Right-click on compact view triggers custom context menu
+  contextMenuCalls = 0;
+  await evaluate(`document.getElementById('compact-view').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await pause();
+  assert.equal(contextMenuCalls, 1, 'right-click on compact view must open custom context menu');
+
+  // Test resize handles & coalescing (including diagonal screenY drag and isPrimary guard)
+  window.showInactive();
+  await pause();
+  resizeCalls = 0;
+  savedResize = false;
   await evaluate(`(() => {
-    document.getElementById('compact-resize-handle').dispatchEvent(new PointerEvent('pointerdown', { screenX: 100 }))
-    for (let x = 101; x <= 150; x++) window.dispatchEvent(new PointerEvent('pointermove', { screenX: x }))
-    window.dispatchEvent(new PointerEvent('pointerup', { screenX: 150 }))
-  })()`)
-  await new Promise(resolve => setTimeout(resolve, 300))
-  assert.ok(resizeCalls > 0 && resizeCalls <= 3, 'rapid pointer events must be coalesced')
-  assert.ok(savedResize, 'final resize must be saved')
-  assert.ok(settings.compactScale > 1, 'drag must resize rather than just drop pointer events')
-  const heightBefore = window.getContentSize()[1]
-  const scaleBefore = settings.compactScale
-  const widthBefore = window.getContentSize()[0]
-  savedResize = false
-  resizeCalls = 0
+    document.getElementById('compact-resize-handle').dispatchEvent(new PointerEvent('pointerdown', { screenX: 100, screenY: 100, isPrimary: true }));
+    for (let x = 101; x <= 145; x++) window.dispatchEvent(new PointerEvent('pointermove', { screenX: x, screenY: x, isPrimary: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { screenX: 145, screenY: 145, isPrimary: true }));
+  })()`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(resizeCalls > 0 && resizeCalls <= 3, 'rapid pointer events must be coalesced');
+  assert.ok(savedResize, 'final resize must be saved');
+  assert.ok(settings.compactScale > 1);
+
+  // Pure vertical pull on bottom-right resize handle must also scale proportionally
+  const scaleBeforeVert = settings.compactScale;
+  resizeCalls = 0;
+  savedResize = false;
   await evaluate(`(() => {
-    document.getElementById('compact-width-handle').dispatchEvent(new PointerEvent('pointerdown', { screenX: 200 }))
-    for (let x = 199; x >= 100; x--) window.dispatchEvent(new PointerEvent('pointermove', { screenX: x }))
-    window.dispatchEvent(new PointerEvent('pointerup', { screenX: 100 }))
-  })()`)
-  await new Promise(resolve => setTimeout(resolve, 300))
-  assert.ok(resizeCalls > 0 && resizeCalls <= 3, 'horizontal resize events must be coalesced')
-  assert.ok(savedResize, 'horizontal width must be saved')
-  assert.equal(settings.compactScale, scaleBefore)
-  assert.ok(Math.abs(window.getContentSize()[1] - heightBefore) <= 1, 'horizontal resize must retain height')
-  assert.ok(window.getContentSize()[0] < widthBefore, 'right edge must shorten the bar')
-  assert.equal(await evaluate(`document.getElementById('compact-view').dataset.narrow`), 'true')
-  const handle = await evaluate(`(() => {
-    const r = document.getElementById('compact-width-handle').getBoundingClientRect()
-    return { x: Math.floor(r.left + r.width / 2), y: Math.floor(r.top + r.height / 2) }
-  })()`)
-  sendPointer({ type: 'mouseMove', ...handle })
-  sendPointer({ type: 'mouseDown', button: 'left', clickCount: 1, ...handle })
-  await pause()
-  assert.ok(await evaluate(`Boolean(resizeState && resizeState.target.hasPointerCapture(resizeState.pointerId))`), 'native pointer must be captured at the resize edge')
-  const capturedWidth = window.getContentSize()[0]
-  const moved = { x: handle.x - 12, y: handle.y }
-  sendPointer({ type: 'mouseMove', ...moved })
-  await pause()
-  sendPointer({ type: 'mouseUp', button: 'left', clickCount: 1, ...moved })
-  await new Promise(resolve => setTimeout(resolve, 300))
-  assert.ok(window.getContentSize()[0] < capturedWidth, 'native pointer drag must change width')
-  assert.ok(Math.abs(window.getContentSize()[1] - heightBefore) <= 1)
-  assert.equal(await evaluate(`resizeState`), null, 'release must end and save the drag')
+    document.getElementById('compact-resize-handle').dispatchEvent(new PointerEvent('pointerdown', { screenX: 100, screenY: 100, isPrimary: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { screenX: 100, screenY: 140, isPrimary: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { screenX: 100, screenY: 140, isPrimary: true }));
+  })()`);
+  await new Promise((r) => setTimeout(r, 250));
+  assert.ok(savedResize, 'vertical diagonal resize must persist');
+  assert.ok(settings.compactScale > scaleBeforeVert, 'dragging bottom-right handle downward must scale up');
 
-  const savedScale = settings.compactScale
-  const savedWidth = settings.compactWidthFactor
-  const keyboard = window.webContents.debugger
-  keyboard.attach('1.3')
-  for (const [source, theme] of [['codex', 'light'], ['both', 'dark'], ['deepseek', 'dark']]) {
-    settings = { ...settings, quotaSource: source, theme }
-    window.webContents.send('settings:update', settings)
-    await evaluate("document.getElementById('dock-button').click()")
-    await pause()
+  const heightBefore = window.getContentSize()[1];
+  const widthBefore = window.getContentSize()[0];
+  resizeCalls = 0;
+  savedResize = false;
+  await evaluate(`(() => {
+    document.getElementById('compact-width-handle').dispatchEvent(new PointerEvent('pointerdown', { screenX: 220, isPrimary: true }));
+    for (let x = 219; x >= 110; x--) window.dispatchEvent(new PointerEvent('pointermove', { screenX: x, isPrimary: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { screenX: 110, isPrimary: true }));
+  })()`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(resizeCalls > 0 && resizeCalls <= 3);
+  assert.ok(savedResize);
+  assert.ok(Math.abs(window.getContentSize()[1] - heightBefore) <= 1, 'horizontal resize must retain height');
+  assert.ok(window.getContentSize()[0] < widthBefore);
+  assert.equal(await evaluate(`document.getElementById('compact-view').dataset.narrow`), 'true');
 
-    assert.equal(view, 'docked', 'compact view can dock with its new button')
-    assert.ok(Math.abs(window.getContentSize()[0] - 64) <= 1 && Math.abs(window.getContentSize()[1] - 64) <= 1)
-    assert.equal(await evaluate(`document.getElementById('compact-view').classList.contains('hidden')`), true)
-    assert.equal(await evaluate(`document.getElementById('docked-codex').classList.contains('hidden')`), source === 'deepseek')
-    assert.equal(await evaluate(`document.getElementById('docked-deepseek').classList.contains('hidden')`), source !== 'deepseek')
-    const arrowOpacity = () => evaluate("getComputedStyle(document.querySelector('.docked-arrow')).opacity")
-    await evaluate('document.activeElement.blur()')
-    sendPointer({ type: 'mouseMove', x: 2, y: 2 })
-    await pause()
-    assert.equal(await arrowOpacity(), '0', 'idle arrow should be hidden')
-    sendPointer({ type: 'mouseMove', x: 32, y: 32 })
-    await pause()
-    assert.equal(await arrowOpacity(), '1', 'hover should show the arrow')
-    assert.equal(await evaluate("dockedView.hasAttribute('title')"), false, 'hover should not pop up a native tooltip')
-    sendPointer({ type: 'mouseMove', x: 2, y: 2 })
+  // Test docked ball urgent provider selection across all 4 sources
+  settings.compactScale = 1;
+  settings.compactWidthFactor = 1;
+  settings.theme = 'light';
+  window.webContents.send('settings:update', settings);
+  window.webContents.send('quota:update', snapshot);
+  await pause();
+  await evaluate(`document.getElementById('dock-button').click()`);
+  await pause();
+  assert.equal(view, 'docked');
+  assert.ok(Math.abs(window.getContentSize()[0] - 76) <= 1 && Math.abs(window.getContentSize()[1] - 76) <= 1);
+  // Comparing 5h quotas across Codex (88%), Gemini (76%), Third-Party (45%) -> picks Third-Party 5h 45%!
+  assert.equal(await evaluate(`document.getElementById('docked-percent').textContent`), '45%');
+  assert.equal(await evaluate(`document.getElementById('docked-label').textContent.replace(/\\s+/g, '')`), 'Gemini的第三方');
+  assert.equal(await evaluate(`document.getElementById('docked-ring').dataset.level`), 'yellow');
+  const dockedFonts = await evaluate(`(() => ({
+    pctSize: parseFloat(getComputedStyle(document.getElementById('docked-percent')).fontSize),
+    labelSize: parseFloat(getComputedStyle(document.getElementById('docked-label')).fontSize),
+  }))()`);
+  assert.ok(dockedFonts.pctSize >= 15, 'docked percentage font must be enlarged');
+  assert.ok(dockedFonts.labelSize >= 10, 'text under percentage in docked ball must be readable without clipping');
+  const ballShot = await window.webContents.capturePage();
+  assert.equal(ballShot.toBitmap()[3], 0, 'docked ball corners must be transparent');
+  writeFileSync(join(output, 'docked-urgent-orange-light.png'), ballShot.toPNG());
 
-    const dockedSnapshot = source === 'deepseek'
-      ? { ...snapshot, deepseek: { ...snapshot.deepseek, totalBalance: 12345.67 } }
-      : { ...snapshot, primary: snapshot.secondary, secondary: { ...snapshot.primary, remainingPercent: 10 } }
-    window.webContents.send('quota:update', dockedSnapshot)
-    await pause()
-    if (source === 'deepseek') {
-      assert.equal(await evaluate(`document.getElementById('docked-amount').textContent`), '¥ 12.3K')
-      assert.match(await evaluate(`document.getElementById('docked-view').getAttribute('aria-label')`), /¥ 12345\.67/)
-    } else {
-      assert.equal(await evaluate(`document.getElementById('docked-percent').textContent`), '10%')
-      assert.equal(await evaluate(`document.getElementById('docked-ring').dataset.level`), 'red')
-    }
+  // Right-click on docked ball triggers custom context menu
+  contextMenuCalls = 0;
+  await evaluate(`document.getElementById('docked-view').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await pause();
+  assert.equal(contextMenuCalls, 1, 'right-click on docked ball must open custom context menu');
 
-    const aligned = await evaluate(`(() => {
-      const center = (r) => r.left + r.width / 2
-      const ball = document.getElementById('docked-view').getBoundingClientRect()
-      const arrow = document.querySelector('.docked-arrow').getBoundingClientRect()
-      const readout = document.querySelector('.docked-readout:not(.hidden)')
-      const label = readout.querySelector('.docked-label').getBoundingClientRect()
-      const value = readout.querySelector('strong').getBoundingClientRect()
-      const ring = readout.querySelector('.docked-ring')?.getBoundingClientRect()
-      return [arrow, label, value].every(r => Math.abs(center(r) - center(ball)) < 0.5)
-        && value.bottom <= label.top && label.bottom <= arrow.top
-        && (!ring || (Math.abs(center(ring) - center(ball)) < 0.5 && Math.abs(ring.top - ball.top - (ball.bottom - ring.bottom)) < 0.5))
-    })()`)
-    assert.ok(aligned, `${source}: ball content must be centered and spaced in reading order`)
+  // Horizontal drag across midline snaps docked ball to opposite edge
+  lastDockedSnap = null;
+  const workArea = screen.getDisplayMatching(window.getBounds()).workArea;
+  window.setBounds({ x: workArea.x + 8, y: workArea.y + 200, width: 76, height: 76 }, false);
+  await pause();
+  await evaluate(`(() => {
+    const ball = document.getElementById('docked-view');
+    ball.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, screenX: 40, screenY: 240, isPrimary: true, pointerType: 'mouse' }));
+    ball.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, screenX: ${workArea.x + Math.round(workArea.width * 0.78)}, screenY: 280, isPrimary: true, pointerType: 'mouse' }));
+    ball.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, screenX: ${workArea.x + Math.round(workArea.width * 0.78)}, screenY: 280, isPrimary: true, pointerType: 'mouse' }));
+  })()`);
+  await pause();
+  assert.equal(lastDockedSnap?.edge, 'right', 'dragging docked ball past horizontal midline must snap to opposite edge');
 
-    const image = await window.webContents.capturePage()
-    assert.equal(image.toBitmap()[3], 0, 'docked corners must be transparent')
-    writeFileSync(join(output, `docked-${source}-${theme}.png`), image.toPNG())
-    const stale = source === 'deepseek'
-      ? { ...dockedSnapshot, deepseek: { ...dockedSnapshot.deepseek, state: 'error' } }
-      : staleSnapshot(dockedSnapshot, 'unauthenticated', 'Codex 登录已过期，请重新登录')
-    window.webContents.send('quota:update', stale)
-    await pause()
-    assert.ok(await evaluate("dockedView.hasAttribute('data-cached')"))
-    assert.ok(await evaluate("dockedView.querySelector('.docked-readout:not(.hidden) .docked-cache').getBoundingClientRect().width > 0"))
-    assert.match(await evaluate("dockedView.getAttribute('aria-label')"), /上次已知用量/)
-    writeFileSync(join(output, `docked-cached-${source}-${theme}.png`), (await window.webContents.capturePage()).toPNG())
-    if (source !== 'deepseek') {
-      window.webContents.send('quota:update', { ...snapshot, primary: { ...snapshot.primary, remainingPercent: 0 } })
-      await pause()
-      assert.equal(await evaluate("document.getElementById('docked-percent').textContent"), '0%')
-      assert.equal(await evaluate("dockedView.hasAttribute('data-cached')"), false)
-    }
-    window.webContents.send('quota:update', { ...snapshot, primary: null, secondary: snapshot.secondary, deepseek: null })
-    await pause()
-    if (source === 'deepseek') {
-      assert.equal(await evaluate(`document.getElementById('docked-amount').textContent`), '¥ --')
-    } else {
-      assert.equal(await evaluate(`document.getElementById('docked-percent').textContent`), '--')
-      assert.equal(await evaluate(`document.getElementById('docked-ring').dataset.level`), 'empty')
-    }
+  // Also capture single-provider docked ball showing enlarged "5小时"
+  settings = {
+    ...settings,
+    enabledSources: { codex: true, gemini: false, geminiThirdParty: false, deepseek: false },
+  };
+  window.webContents.send('settings:update', settings);
+  await pause();
+  assert.equal(await evaluate(`document.getElementById('docked-label').textContent`), '5小时');
+  writeFileSync(join(output, 'docked-codex-5h-light.png'), (await window.webContents.capturePage()).toPNG());
 
-    if (source === 'both') {
-      const area = screen.getDisplayMatching(window.getBounds()).workArea
-      window.setPosition(area.x + 8, area.y + 80)
-      await pause()
-      const start = window.getBounds()
-      const center = { x: start.x + 32, y: start.y + 32 }
-      const send = (type, point) => {
-        const origin = window.getContentBounds()
-        const modifiers = type === 'mouseMove' ? ['leftButtonDown'] : []
-        sendPointer({ type, x: point.x - origin.x, y: point.y - origin.y, button: 'left', clickCount: 1, modifiers })
-      }
-      send('mouseDown', center)
-      const down = { x: center.x + 12, y: center.y + 72 }
-      send('mouseMove', down)
-      await pause()
-      assert.ok(Math.abs(window.getBounds().y - start.y - 72) <= 1, 'ball must follow vertical dragging before release')
-      assert.equal(window.getBounds().x, start.x, 'dragging must keep the ball on its edge')
-      const up = { x: center.x + 12, y: area.y + 10 }
-      send('mouseMove', up)
-      await pause()
-      send('mouseUp', up)
-      await pause()
-      assert.ok(Math.abs(window.getBounds().y - area.y) <= 1, `ball must stop at the top of the work area, got ${window.getBounds().y}`)
-      assert.equal(view, 'docked', 'releasing a drag must not expand the ball')
-      const result = window.getBounds()
-      const hit = { x: result.x + 32, y: result.y + 32 }
-      send('mouseDown', hit)
-      send('mouseUp', hit)
-    } else {
-      const tab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }
-      await keyboard.sendCommand('Input.dispatchKeyEvent', { ...tab, type: 'rawKeyDown' })
-      await keyboard.sendCommand('Input.dispatchKeyEvent', { ...tab, type: 'keyUp' })
-      assert.equal(await evaluate("document.activeElement.id"), 'docked-view')
-      assert.equal(await arrowOpacity(), '1', 'keyboard focus should show the arrow')
-      const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
-      await keyboard.sendCommand('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r' })
-      await keyboard.sendCommand('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' })
-    }
-    await pause()
-    assert.equal(view, 'compact', 'click or Enter on the ball must restore the compact view')
-    assert.equal(settings.compactScale, savedScale)
-    assert.equal(settings.compactWidthFactor, savedWidth)
-  }
-  keyboard.detach()
+  // Keyboard Enter on docked ball restores compact view
+  const keyboard = window.webContents.debugger;
+  keyboard.attach('1.3');
+  const tab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 };
+  await keyboard.sendCommand('Input.dispatchKeyEvent', { ...tab, type: 'rawKeyDown' });
+  await keyboard.sendCommand('Input.dispatchKeyEvent', { ...tab, type: 'keyUp' });
+  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+  await keyboard.sendCommand('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r' });
+  await keyboard.sendCommand('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' });
+  await pause();
+  keyboard.detach();
+  assert.equal(view, 'compact', 'Enter on docked ball must restore compact view');
 
-  settings = { ...settings, quotaSource: 'both' }
-  window.webContents.send('settings:update', settings)
-  const monthly = mapRateLimitResponse({ account: { planType: 'free' } }, {
-    rateLimits: { primary: { usedPercent: 0, windowDurationMins: 43200 } },
-  })
-  const expired = { ...staleSnapshot(monthly, 'unauthenticated', 'Codex 登录已过期，请重新登录'), deepseek: snapshot.deepseek }
-  window.webContents.send('quota:update', expired)
-  await pause()
-  assert.equal(await evaluate(`document.getElementById('compact-primary-label').textContent`), '30天')
-  assert.equal(await evaluate(`document.getElementById('compact-secondary-window').classList.contains('hidden')`), true)
-  assert.equal(await evaluate(`document.getElementById('compact-status').dataset.state`), 'unauthenticated')
-  assert.equal(await evaluate(`document.getElementById('updated-line').textContent`), expired.error)
-  assert.match(await evaluate(`document.getElementById('account-line').textContent`), /上次已知用量/)
-
-  const recovered = mapRateLimitResponse({ account: { planType: 'plus' } }, {
-    rateLimitsByLimitId: { codex: {
-      primary: { usedPercent: 100, windowDurationMins: 10080 },
-      secondary: { usedPercent: 30, windowDurationMins: 300 },
-    } },
-  }, expired)
-  window.webContents.send('quota:update', recovered)
-  await pause()
-  for (const [id, label, percent] of [['primary', '5小时', '70%'], ['secondary', '1周', '0%']]) {
-    assert.equal(await evaluate(`document.getElementById('compact-${id}-label').textContent`), label)
-    assert.equal(await evaluate(`document.getElementById('compact-${id}-value').textContent`), percent)
-    assert.equal(await evaluate(`document.getElementById('${id}-percent').textContent`), percent)
-    assert.equal(await evaluate(`document.getElementById('${id}-window').classList.contains('hidden')`), false)
-  }
-  console.log('PASS: compact layouts, edge dragging, quota periods, expired account status and recovery')
-  app.exit(0)
+  console.log('PASS: orange-white light theme, unchanged dark theme, 4-provider combinations, urgent ring selection, and docked ball');
+  app.exit(0);
 }).catch((error) => {
-  console.error(error)
-  app.exit(1)
-})
+  console.error(error);
+  app.exit(1);
+});

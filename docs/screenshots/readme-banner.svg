@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="230" viewBox="0 0 960 230" role="img" aria-label="AI 额度悬浮窗 v1.10 橙白主题横幅">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF5EC"/>
+      <stop offset="52%" stop-color="#FFFBF7"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <radialGradient id="glow-tr" cx="88%" cy="12%" r="48%">
+      <stop offset="0%" stop-color="#F97316" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#FB923C" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-bl" cx="12%" cy="92%" r="42%">
+      <stop offset="0%" stop-color="#FDBA74" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent-bar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#EA580C"/>
+      <stop offset="55%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#FDBA74"/>
+    </linearGradient>
+    <linearGradient id="pill-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <filter id="card-shadow" x="-8%" y="-12%" width="116%" height="132%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#C2410C" flood-opacity="0.09"/>
+    </filter>
+  </defs>
+
+  <!-- Base Rounded Card -->
+  <rect x="4" y="4" width="952" height="222" rx="22" fill="url(#bg)" stroke="#F97316" stroke-opacity="0.22" stroke-width="1.5"/>
+  <rect x="4" y="4" width="952" height="222" rx="22" fill="url(#glow-tr)"/>
+  <rect x="4" y="4" width="952" height="222" rx="22" fill="url(#glow-bl)"/>
+
+  <!-- Subtle Diagonal Sweep Ribbon Accent -->
+  <path d="M620 4 L956 4 L956 172 L790 226 L560 226 Z" fill="#FFF1E6" fill-opacity="0.45"/>
+  <line x1="620" y1="4" x2="560" y2="226" stroke="#F97316" stroke-opacity="0.14" stroke-width="1.5"/>
+
+  <!-- Top Orange Hairline Accent -->
+  <rect x="44" y="34" width="56" height="4" rx="2" fill="url(#accent-bar)"/>
+
+  <!-- Version Pill -->
+  <rect x="112" y="25" width="66" height="22" rx="11" fill="url(#pill-bg)"/>
+  <text x="145" y="40" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#FFFFFF">v1.10</text>
+
+  <!-- Subtle Status Tag -->
+  <circle cx="196" cy="36" r="4" fill="#1E9E63"/>
+  <circle cx="196" cy="36" r="7.5" fill="#1E9E63" fill-opacity="0.18"/>
+  <text x="210" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#78716C">Windows x64 桌面悬浮组件</text>
+
+  <!-- Main Title -->
+  <text x="44" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="34" font-weight="800" fill="#1C1917" letter-spacing="-0.5">AI 额度悬浮窗</text>
+
+  <!-- Subtitle -->
+  <text x="44" y="130" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="500" fill="#57534E">暖杏橙白独立卡片 · 四大平台实时监控 · 触控与鼠标丝滑交互</text>
+
+  <!-- 4 Provider Chips -->
+  <g transform="translate(44, 156)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="600">
+    <!-- Codex -->
+    <rect x="0" y="0" width="88" height="32" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.22" filter="url(#card-shadow)"/>
+    <g transform="translate(12, 8)" fill="none" stroke="#EA580C" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="1.5" y="2" width="13" height="12" rx="2.5"/>
+      <path d="M5 6.2 7.4 8 5 9.8"/>
+      <path d="M8.8 9.8h2.2"/>
+    </g>
+    <text x="35" y="20.5" fill="#1C1917">Codex</text>
+
+    <!-- Gemini -->
+    <rect x="98" y="0" width="92" height="32" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.22" filter="url(#card-shadow)"/>
+    <g transform="translate(110, 8)" fill="#4F6EF7" fill-opacity="0.18" stroke="#4F6EF7" stroke-width="1.5" stroke-linejoin="round">
+      <path d="M8 1.5C8.55 5.1 10.9 7.45 14.5 8 10.9 8.55 8.55 10.9 8 14.5 7.45 10.9 5.1 8.55 1.5 8 5.1 7.45 7.45 5.1 8 1.5Z"/>
+    </g>
+    <text x="133" y="20.5" fill="#1C1917">Gemini</text>
+
+    <!-- Gemini的第三方 -->
+    <rect x="200" y="0" width="138" height="32" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.22" filter="url(#card-shadow)"/>
+    <g transform="translate(212, 8)" fill="none" stroke="#D97706" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 2 13.4 5.1 8 8.2 2.6 5.1Z"/>
+      <path d="M2.6 8.2 8 11.3 13.4 8.2"/>
+      <path d="M2.6 11.1 8 14.2 13.4 11.1"/>
+    </g>
+    <text x="234" y="20.5" fill="#1C1917">Gemini的第三方</text>
+
+    <!-- DeepSeek -->
+    <rect x="348" y="0" width="106" height="32" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.22" filter="url(#card-shadow)"/>
+    <g transform="translate(360, 8)" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="round">
+      <circle cx="8" cy="8" r="5.6"/>
+      <path d="M5.1 9.4c1.2-2.6 4.6-2.6 5.8 0"/>
+      <circle cx="9.7" cy="6.6" r="0.9" fill="#2563EB" stroke="none"/>
+    </g>
+    <text x="383" y="20.5" fill="#1C1917">DeepSeek</text>
+  </g>
+
+  <!-- Right Decorative Mini-Block Preview Silhouette -->
+  <g transform="translate(652, 30)" filter="url(#card-shadow)">
+    <rect x="0" y="0" width="262" height="170" rx="16" fill="#FFF8F2" stroke="#F97316" stroke-opacity="0.28" stroke-width="1.2"/>
+    <!-- Topbar dots -->
+    <circle cx="18" cy="18" r="3.5" fill="#1E9E63"/>
+    <rect x="28" y="14.5" width="46" height="7" rx="3.5" fill="#524A44" fill-opacity="0.72"/>
+    <circle cx="212" cy="18" r="4.5" fill="none" stroke="#827870" stroke-width="1.3"/>
+    <circle cx="228" cy="18" r="4.5" fill="none" stroke="#827870" stroke-width="1.3"/>
+    <circle cx="244" cy="18" r="4.5" fill="none" stroke="#F97316" stroke-width="1.3"/>
+
+    <!-- 2x2 White Cards -->
+    <!-- Card 1 -->
+    <rect x="12" y="34" width="114" height="58" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.14"/>
+    <circle cx="38" cy="66" r="15" fill="none" stroke="#F4E6DA" stroke-width="3.2"/>
+    <circle cx="38" cy="66" r="15" fill="none" stroke="#1E9E63" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="83 95" transform="rotate(-90 38 66)"/>
+    <text x="38" y="70" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="9.5" font-weight="700" fill="#1C1917">88%</text>
+    <text x="61" y="70" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="9.5" font-weight="600" fill="#524A44">5小时</text>
+    <text x="23" y="47" font-family="Segoe UI, sans-serif" font-size="9" font-weight="700" fill="#EA580C">Codex</text>
+
+    <!-- Card 2 -->
+    <rect x="136" y="34" width="114" height="58" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.14"/>
+    <circle cx="162" cy="66" r="15" fill="none" stroke="#F4E6DA" stroke-width="3.2"/>
+    <circle cx="162" cy="66" r="15" fill="none" stroke="#1E9E63" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="72 95" transform="rotate(-90 162 66)"/>
+    <text x="162" y="70" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="9.5" font-weight="700" fill="#1C1917">76%</text>
+    <text x="185" y="70" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="9.5" font-weight="600" fill="#524A44">5小时</text>
+    <text x="147" y="47" font-family="Segoe UI, sans-serif" font-size="9" font-weight="700" fill="#4F6EF7">Gemini</text>
+
+    <!-- Card 3 -->
+    <rect x="12" y="100" width="114" height="58" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.14"/>
+    <circle cx="38" cy="132" r="15" fill="none" stroke="#F4E6DA" stroke-width="3.2"/>
+    <circle cx="38" cy="132" r="15" fill="none" stroke="#F5A623" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="43 95" transform="rotate(-90 38 132)"/>
+    <text x="38" y="136" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="9.5" font-weight="700" fill="#1C1917">45%</text>
+    <text x="61" y="136" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="9.5" font-weight="600" fill="#524A44">5小时</text>
+    <text x="23" y="113" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="8.5" font-weight="700" fill="#D97706">Gemini的第三方</text>
+
+    <!-- Card 4 -->
+    <rect x="136" y="100" width="114" height="58" rx="10" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.14"/>
+    <text x="147" y="113" font-family="Segoe UI, sans-serif" font-size="9" font-weight="700" fill="#2563EB">DeepSeek</text>
+    <text x="147" y="140" font-family="Segoe UI, sans-serif" font-size="16" font-weight="800" fill="#1C1917">¥ 3.85</text>
+  </g>
+</svg>
