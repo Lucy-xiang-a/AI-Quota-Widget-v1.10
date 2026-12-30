@@ -171,7 +171,34 @@ function pickPreferredCompactWindow(primary, secondary) {
   return fiveHour ?? windows[0];
 }
 
-function renderRing(ringId, valueId, labelId, win, fallbackLabel = '5小时') {
+function formatCompactResetText(win, narrow = false) {
+  if (!win || (win.remainingPercent == null && !win.resetsAt)) {
+    return { text: '', title: '', depleted: false };
+  }
+  const depleted = win.remainingPercent === 0;
+  if (!win.resetsAt) {
+    if (win.remainingPercent === 100) {
+      return { text: '满额', title: '满额 · 使用后开始计时', depleted: false };
+    }
+    return { text: '', title: '重置时间未知', depleted: false };
+  }
+  const seconds = Math.max(0, Math.floor(win.resetsAt - Date.now() / 1000));
+  const title = resetText(win);
+  if (seconds <= 0) {
+    return { text: narrow ? '<1m' : '即将重置', title: '即将重置', depleted };
+  }
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  let duration;
+  if (days > 0) duration = hours > 0 ? `${days}d${hours}h` : `${days}d`;
+  else if (hours > 0) duration = minutes > 0 ? `${hours}h${minutes}m` : `${hours}h`;
+  else if (minutes > 0) duration = `${minutes}m`;
+  else duration = '<1m';
+  return { text: narrow ? duration : `${duration}重置`, title, depleted };
+}
+
+function renderRing(ringId, valueId, labelId, win, fallbackLabel = '5小时', resetId = null) {
   const ring = $(ringId);
   const valueNode = $(valueId);
   const pct = win?.remainingPercent == null ? null : Math.max(0, Math.min(100, Math.round(win.remainingPercent)));
@@ -182,6 +209,16 @@ function renderRing(ringId, valueId, labelId, win, fallbackLabel = '5小时') {
   const label = win?.label ?? fallbackLabel;
   $(labelId).textContent = label;
   if (labelId.startsWith('compact-')) valueNode.parentElement.setAttribute('aria-label', `${label}额度`);
+  if (resetId) {
+    const resetEl = $(resetId);
+    if (resetEl) {
+      const info = formatCompactResetText(win, compactView.dataset.narrow === 'true');
+      resetEl.textContent = info.text;
+      resetEl.title = info.title;
+      resetEl.dataset.depleted = String(Boolean(info.depleted));
+      resetEl.classList.toggle('hidden', !info.text);
+    }
+  }
 }
 
 function codexStateText(state) {
@@ -265,6 +302,17 @@ function shortWindowTag(win) {
   return label;
 }
 
+function hasUsableDeepSeekBalance(balance) {
+  return Boolean(
+    balance
+    && balance.totalBalance != null
+    && Number.isFinite(balance.totalBalance)
+    && balance.totalBalance > 0
+    && balance.state !== 'unavailable'
+    && balance.state !== 'missing_key',
+  );
+}
+
 function renderDocked(next) {
   const enabled = getEnabledSources();
   const candidates = [];
@@ -306,13 +354,28 @@ function renderDocked(next) {
     });
   }
 
-  const deepseekOnly = candidates.length === 0;
-  $('docked-codex').classList.toggle('hidden', deepseekOnly);
-  $('docked-deepseek').classList.toggle('hidden', !deepseekOnly);
+  // Tier 1: lowest remainingPercent strictly greater than 0%
+  let bestPositive = null;
+  let lowestPositive = null;
+  for (const item of candidates) {
+    const pct = item.win?.remainingPercent ?? null;
+    if (pct == null || pct <= 0) continue;
+    if (lowestPositive === null || pct < lowestPositive) {
+      lowestPositive = pct;
+      bestPositive = item;
+    }
+  }
+
+  // Tier 2: fall back to DeepSeek only when no enabled ring provider has > 0% quota
+  const showDeepSeek = candidates.length === 0
+    || (!bestPositive && Boolean(enabled.deepseek) && hasUsableDeepSeekBalance(next?.deepseek));
+
+  $('docked-codex').classList.toggle('hidden', showDeepSeek);
+  $('docked-deepseek').classList.toggle('hidden', !showDeepSeek);
 
   let details;
   let cached = false;
-  if (deepseekOnly) {
+  if (showDeepSeek) {
     const balance = next?.deepseek;
     const fullAmount = deepSeekAmount(balance);
     cached = balance?.totalBalance != null && (balance.state === 'error' || balance.state === 'missing_key');
@@ -321,15 +384,20 @@ function renderDocked(next) {
       : fullAmount;
     details = `DeepSeek 余额 ${fullAmount} · ${deepSeekText(balance)}`;
   } else {
-    let chosen = candidates[0];
-    let lowest = null;
-    for (const item of candidates) {
-      const pct = item.win?.remainingPercent ?? null;
-      if (pct == null) continue;
-      if (lowest === null || pct < lowest) {
-        lowest = pct;
-        chosen = item;
+    let chosen = bestPositive;
+    if (!chosen) {
+      // Tier 3: among depleted (0%) models, pick the one resetting soonest
+      let bestDepleted = null;
+      let earliestReset = Infinity;
+      for (const item of candidates) {
+        if (item.win?.remainingPercent !== 0) continue;
+        const resetsAt = item.win.resetsAt && item.win.resetsAt > 0 ? item.win.resetsAt : Infinity;
+        if (!bestDepleted || resetsAt < earliestReset) {
+          bestDepleted = item;
+          earliestReset = resetsAt;
+        }
       }
+      chosen = bestDepleted ?? candidates[0];
     }
     cached = chosen.cached;
     const multi = candidates.length > 1;
@@ -340,7 +408,8 @@ function renderDocked(next) {
     renderRing('docked-ring', 'docked-percent', 'docked-label', chosen.win ? { ...chosen.win, label: displayLabel } : null, displayLabel);
     $('docked-label').dataset.multiline = String(displayLabel.includes('\n'));
     const periodLabel = chosen.win?.label ?? '5小时';
-    details = `${chosen.fullName} ${periodLabel}额度 ${$('docked-percent').textContent} · ${chosen.statusText}`;
+    const resetInfo = chosen.win?.resetsAt ? ` · ${resetText(chosen.win)}` : '';
+    details = `${chosen.fullName} ${periodLabel}额度 ${$('docked-percent').textContent}${resetInfo} · ${chosen.statusText}`;
   }
 
   dockedView.toggleAttribute('data-cached', Boolean(cached));
@@ -404,22 +473,24 @@ function renderCompactPool(prefix, primary, secondary, singleRingMode, titleId, 
   const pRing = prefix ? `compact-${prefix}-primary-ring` : 'compact-primary-ring';
   const pVal = prefix ? `compact-${prefix}-primary-value` : 'compact-primary-value';
   const pLab = prefix ? `compact-${prefix}-primary-label` : 'compact-primary-label';
+  const pReset = prefix ? `compact-${prefix}-primary-reset` : 'compact-primary-reset';
   const sRing = prefix ? `compact-${prefix}-secondary-ring` : 'compact-secondary-ring';
   const sVal = prefix ? `compact-${prefix}-secondary-value` : 'compact-secondary-value';
   const sLab = prefix ? `compact-${prefix}-secondary-label` : 'compact-secondary-label';
+  const sReset = prefix ? `compact-${prefix}-secondary-reset` : 'compact-secondary-reset';
 
   if (singleRingMode) {
     const preferred = pickPreferredCompactWindow(primary, secondary);
     $(primaryItemId).classList.remove('hidden');
     $(secondaryItemId).classList.add('hidden');
-    renderRing(pRing, pVal, pLab, preferred, '5小时');
+    renderRing(pRing, pVal, pLab, preferred, '5小时', pReset);
   } else {
     const showPrimary = Boolean(primary || !secondary);
     const showSecondary = Boolean(secondary || !primary);
     $(primaryItemId).classList.toggle('hidden', !showPrimary);
     $(secondaryItemId).classList.toggle('hidden', !showSecondary);
-    renderRing(pRing, pVal, pLab, primary, '5小时');
-    renderRing(sRing, sVal, sLab, secondary, '1周');
+    renderRing(pRing, pVal, pLab, primary, '5小时', pReset);
+    renderRing(sRing, sVal, sLab, secondary, '1周', sReset);
   }
 }
 
@@ -492,6 +563,7 @@ function applyQuotaSource() {
 
 function render(next) {
   snapshot = next;
+  updateCompactScale();
   const enabled = getEnabledSources();
   const totalCount = countTotalSources(enabled);
   const singleRingMode = totalCount >= 2;
@@ -776,9 +848,11 @@ async function flushResize() {
   try {
     const size = await api.resizeCompact(width, persist, active.mode);
     if (currentView === 'compact') {
+      const prevNarrow = compactView.dataset.narrow;
       settings.compactScale = size.scale;
       settings.compactWidthFactor = size.widthFactor;
       updateCompactScale();
+      if (snapshot && compactView.dataset.narrow !== prevNarrow) render(snapshot);
     }
   } finally {
     active.inFlight = false;

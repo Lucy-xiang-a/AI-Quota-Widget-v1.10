@@ -151,6 +151,17 @@ export function pickMostUrgentWindow(
   return primary;
 }
 
+export function hasUsableDeepSeekBalance(balance: DeepSeekBalance | null | undefined): boolean {
+  return Boolean(
+    balance
+    && balance.totalBalance != null
+    && Number.isFinite(balance.totalBalance)
+    && balance.totalBalance > 0
+    && balance.state !== 'unavailable'
+    && balance.state !== 'missing_key',
+  );
+}
+
 export function pickDockedTarget(
   snapshot: QuotaSnapshot | null | undefined,
   enabled: EnabledSources,
@@ -203,16 +214,46 @@ export function pickDockedTarget(
   }
 
   const multiRingProviders = candidates.length > 1;
-  let chosen = candidates[0];
-  let lowestPct: number | null = null;
+
+  // Tier 1: lowest remainingPercent strictly greater than 0%
+  let bestPositive: (typeof candidates)[number] | null = null;
+  let lowestPositive: number | null = null;
   for (const item of candidates) {
     const pct = item.window?.remainingPercent ?? null;
-    if (pct == null) continue;
-    if (lowestPct === null || pct < lowestPct) {
-      lowestPct = pct;
-      chosen = item;
+    if (pct == null || pct <= 0) continue;
+    if (lowestPositive === null || pct < lowestPositive) {
+      lowestPositive = pct;
+      bestPositive = item;
     }
   }
+  if (bestPositive) {
+    return {
+      kind: 'ring',
+      provider: bestPositive.provider,
+      providerShortLabel: bestPositive.providerShortLabel,
+      window: bestPositive.window,
+      cached: bestPositive.cached,
+      multiRingProviders,
+    };
+  }
+
+  // Tier 2: all ring providers are 0% or unavailable -> fall back to DeepSeek if enabled with positive balance
+  if (enabled.deepseek && hasUsableDeepSeekBalance(snapshot?.deepseek)) {
+    return { kind: 'deepseek', balance: snapshot?.deepseek ?? null };
+  }
+
+  // Tier 3: among depleted (0%) ring providers, pick the one resetting soonest
+  let bestDepleted: (typeof candidates)[number] | null = null;
+  let earliestReset = Infinity;
+  for (const item of candidates) {
+    if (item.window?.remainingPercent !== 0) continue;
+    const resetsAt = item.window.resetsAt && item.window.resetsAt > 0 ? item.window.resetsAt : Infinity;
+    if (!bestDepleted || resetsAt < earliestReset) {
+      bestDepleted = item;
+      earliestReset = resetsAt;
+    }
+  }
+  const chosen = bestDepleted ?? candidates[0];
 
   return {
     kind: 'ring',
@@ -283,6 +324,37 @@ export function formatCountdown(resetsAt: number | null, now = Date.now()): stri
   if (days > 0) return `${days}天${hours}小时后重置`;
   if (hours > 0) return `${hours}小时${minutes}分后重置`;
   return `${Math.max(1, minutes)}分后重置`;
+}
+
+export function formatCompactResetText(
+  win: Pick<QuotaWindow, 'remainingPercent' | 'resetsAt'> | null | undefined,
+  narrow = false,
+  now = Date.now(),
+): { text: string; title: string; depleted: boolean } {
+  if (!win || (win.remainingPercent == null && !win.resetsAt)) {
+    return { text: '', title: '', depleted: false };
+  }
+  const depleted = win.remainingPercent === 0;
+  if (!win.resetsAt) {
+    if (win.remainingPercent === 100) {
+      return { text: '满额', title: '满额 · 使用后开始计时', depleted: false };
+    }
+    return { text: '', title: '重置时间未知', depleted: false };
+  }
+  const seconds = Math.max(0, Math.floor(win.resetsAt - now / 1000));
+  const title = formatCountdown(win.resetsAt, now);
+  if (seconds <= 0) {
+    return { text: narrow ? '<1m' : '即将重置', title, depleted };
+  }
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  let duration: string;
+  if (days > 0) duration = hours > 0 ? `${days}d${hours}h` : `${days}d`;
+  else if (hours > 0) duration = minutes > 0 ? `${hours}h${minutes}m` : `${hours}h`;
+  else if (minutes > 0) duration = `${minutes}m`;
+  else duration = '<1m';
+  return { text: narrow ? duration : `${duration}重置`, title, depleted };
 }
 
 export function staleSnapshot(previous: QuotaSnapshot | null, state: QuotaSnapshot['state'], error: string): QuotaSnapshot {

@@ -27,6 +27,7 @@ let refreshCalls = 0;
 let contextMenuCalls = 0;
 let lastDockedSnap = null;
 
+const nowSec = Math.floor(Date.now() / 1000);
 const sampleAgy = parseAgyUsageResponse({
   planName: 'Google AI Pro',
   aiCredits: { remaining: 420, total: 500 },
@@ -34,23 +35,23 @@ const sampleAgy = parseAgyUsageResponse({
     {
       name: 'Gemini Models',
       buckets: [
-        { id: 'gemini-5h', window: '5h', remaining_fraction: 0.76, reset_time: '2026-12-30T01:00:00Z' },
-        { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.64, reset_time: '2027-01-04T00:00:00Z' },
+        { id: 'gemini-5h', window: '5h', remaining_fraction: 0.76, reset_time: nowSec + 3 * 3600 + 25 * 60 },
+        { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.64, reset_time: nowSec + 4 * 86400 + 6 * 3600 },
       ],
     },
     {
       name: 'Claude and GPT models',
       buckets: [
-        { id: '3p-5h', window: '5h', remaining_fraction: 0.45, reset_time: '2026-12-30T01:00:00Z' },
-        { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.25, reset_time: '2027-01-04T00:00:00Z' },
+        { id: '3p-5h', window: '5h', remaining_fraction: 0.45, reset_time: nowSec + 1 * 3600 + 48 * 60 },
+        { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.25, reset_time: nowSec + 5 * 86400 + 2 * 3600 },
       ],
     },
   ],
 }, 'C:\\Users\\1\\AppData\\Local\\agy\\bin\\agy.exe');
 
 const snapshot = {
-  primary: { label: '5小时', remainingPercent: 88, windowDurationMins: 300 },
-  secondary: { label: '1周', remainingPercent: 72, windowDurationMins: 10080 },
+  primary: { label: '5小时', remainingPercent: 88, windowDurationMins: 300, resetsAt: nowSec + 4 * 3600 + 12 * 60 },
+  secondary: { label: '1周', remainingPercent: 72, windowDurationMins: 10080, resetsAt: nowSec + 6 * 86400 + 5 * 3600 },
   state: 'connected',
   updatedAt: Date.now(),
   planType: 'plus',
@@ -232,7 +233,8 @@ app.whenReady().then(async () => {
               ...[...root.querySelectorAll('.compact-provider:not(.hidden) .provider-icon')],
               ...[...root.querySelectorAll('.compact-provider:not(.hidden) .compact-provider-label')],
               ...[...root.querySelectorAll('.compact-provider:not(.hidden) .compact-ring-item:not(.hidden) strong')],
-              ...[...root.querySelectorAll('.compact-provider:not(.hidden) .compact-ring-item:not(.hidden) > span')],
+              ...[...root.querySelectorAll('.compact-provider:not(.hidden) .compact-ring-item:not(.hidden) .compact-ring-label')],
+              ...[...root.querySelectorAll('.compact-provider:not(.hidden) .compact-ring-item:not(.hidden) .compact-ring-reset:not(.hidden)')],
               ...(!document.getElementById('compact-deepseek').classList.contains('hidden') ? [document.getElementById('compact-deepseek-balance')] : []),
             ];
             const errors = [];
@@ -261,6 +263,7 @@ app.whenReady().then(async () => {
               thirdPartyTitle: document.getElementById('compact-thirdparty-title')?.textContent,
               thirdPartyLabel: document.getElementById('compact-thirdparty-primary-label')?.textContent,
               thirdPartyPct: document.getElementById('compact-thirdparty-primary-value')?.textContent,
+              thirdPartyReset: document.getElementById('compact-thirdparty-primary-reset')?.textContent,
             };
           })()`);
 
@@ -269,6 +272,11 @@ app.whenReady().then(async () => {
             assert.equal(result.thirdPartyTitle, 'Gemini的第三方', 'third-party block title must clearly say Gemini的第三方');
             assert.equal(result.thirdPartyLabel, '5小时', 'single-ring compact mode must prioritize the 5-hour window');
             assert.equal(result.thirdPartyPct, '45%');
+            if (widthFactor >= 0.9) {
+              assert.match(result.thirdPartyReset, /重置$/, 'normal compact mode must show compact reset countdown suffix');
+            } else {
+              assert.match(result.thirdPartyReset, /^[0-9]+[dhm]/, 'narrow compact mode must show ultra-compact reset duration');
+            }
           }
 
           const shot = await window.webContents.capturePage();
@@ -464,6 +472,53 @@ app.whenReady().then(async () => {
   })()`);
   await pause();
   assert.equal(lastDockedSnap?.edge, 'right', 'dragging docked ball past horizontal midline must snap to opposite edge');
+
+  // Docked ball 0% fallback tests:
+  // 1) Third-Party hits 0% -> skip 0% Third-Party, pick next lowest positive (Gemini 76%)
+  const thirdPartyZeroSnap = {
+    ...snapshot,
+    agy: {
+      ...sampleAgy,
+      thirdParty: {
+        ...sampleAgy.thirdParty,
+        primary: { ...sampleAgy.thirdParty.primary, remainingPercent: 0 },
+      },
+    },
+  };
+  window.webContents.send('quota:update', thirdPartyZeroSnap);
+  await pause();
+  assert.equal(await evaluate(`document.getElementById('docked-codex').classList.contains('hidden')`), false);
+  assert.equal(await evaluate(`document.getElementById('docked-percent').textContent`), '76%', 'when 3P is 0%, docked ball must switch to next lowest >0% model (Gemini)');
+  assert.equal(await evaluate(`document.getElementById('docked-label').textContent`), 'Gemini');
+
+  // 2) All 3 ring models hit 0%, DeepSeek has ¥ 3.85 -> docked ball falls back to DeepSeek
+  const allRingsZeroSnap = {
+    ...snapshot,
+    primary: { ...snapshot.primary, remainingPercent: 0, resetsAt: nowSec + 5000 },
+    agy: {
+      ...sampleAgy,
+      gemini: { ...sampleAgy.gemini, primary: { ...sampleAgy.gemini.primary, remainingPercent: 0, resetsAt: nowSec + 1800 } },
+      thirdParty: { ...sampleAgy.thirdParty, primary: { ...sampleAgy.thirdParty.primary, remainingPercent: 0, resetsAt: nowSec + 3600 } },
+    },
+  };
+  window.webContents.send('quota:update', allRingsZeroSnap);
+  await pause();
+  assert.equal(await evaluate(`document.getElementById('docked-deepseek').classList.contains('hidden')`), false, 'when all AI models hit 0%, docked ball must fall back to DeepSeek balance');
+  assert.equal(await evaluate(`document.getElementById('docked-amount').textContent`), '¥ 3.85');
+
+  // 3) All 3 ring models hit 0% AND DeepSeek is 0 -> fall back to soonest-resetting 0% model (Gemini)
+  window.webContents.send('quota:update', {
+    ...allRingsZeroSnap,
+    deepseek: { totalBalance: 0, state: 'connected', updatedAt: Date.now() },
+  });
+  await pause();
+  assert.equal(await evaluate(`document.getElementById('docked-codex').classList.contains('hidden')`), false);
+  assert.equal(await evaluate(`document.getElementById('docked-percent').textContent`), '0%');
+  assert.equal(await evaluate(`document.getElementById('docked-label').textContent`), 'Gemini', 'when all models and DeepSeek are 0, docked ball must show soonest-resetting 0% model');
+
+  // Restore original snapshot before single-provider check
+  window.webContents.send('quota:update', snapshot);
+  await pause();
 
   // Also capture single-provider docked ball showing enlarged "5小时"
   settings = {

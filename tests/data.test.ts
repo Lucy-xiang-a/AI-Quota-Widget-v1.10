@@ -3,6 +3,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  formatCompactResetText,
   formatCountdown,
   labelForDuration,
   mapRateLimitResponse,
@@ -102,10 +103,40 @@ describe('quota mapping', () => {
     expect(request).toHaveBeenCalledTimes(4);
   });
 
-  it('formats countdowns', () => {
+  it('formats countdowns and compact mini-block reset text for normal and narrow widths', () => {
     expect(formatCountdown(1000, 0)).toBe('16分后重置');
     expect(formatCountdown(0, 0)).toBe('重置时间未知');
     expect(labelForDuration(1440)).toBe('1天');
+
+    const nowMs = 1_700_000_000_000;
+    const nowSec = nowMs / 1000;
+    expect(formatCompactResetText({ remainingPercent: 75, resetsAt: nowSec + 2 * 3600 + 15 * 60 }, false, nowMs)).toEqual({
+      text: '2h15m重置',
+      title: '2小时15分后重置',
+      depleted: false,
+    });
+    expect(formatCompactResetText({ remainingPercent: 75, resetsAt: nowSec + 2 * 3600 + 15 * 60 }, true, nowMs)).toEqual({
+      text: '2h15m',
+      title: '2小时15分后重置',
+      depleted: false,
+    });
+    expect(formatCompactResetText({ remainingPercent: 0, resetsAt: nowSec + 45 * 60 }, false, nowMs)).toEqual({
+      text: '45m重置',
+      title: '45分后重置',
+      depleted: true,
+    });
+    expect(formatCompactResetText({ remainingPercent: 100, resetsAt: null }, false, nowMs)).toEqual({
+      text: '满额',
+      title: '满额 · 使用后开始计时',
+      depleted: false,
+    });
+    expect(formatCompactResetText({ remainingPercent: null, resetsAt: null }, false, nowMs)).toEqual({
+      text: '',
+      title: '',
+      depleted: false,
+    });
+    expect(formatCompactResetText({ remainingPercent: 10, resetsAt: nowSec - 10 }, false, nowMs).text).toBe('即将重置');
+    expect(formatCompactResetText({ remainingPercent: 10, resetsAt: nowSec - 10 }, true, nowMs).text).toBe('<1m');
   });
 
   it('builds Windows commands for executable and shim based CLIs', () => {
@@ -223,6 +254,63 @@ describe('quota mapping', () => {
 
     const dsOnly = pickDockedTarget(full, { codex: false, gemini: false, geminiThirdParty: false, deepseek: true });
     expect(dsOnly.kind).toBe('deepseek');
+  });
+
+  it('skips depleted 0% models in the docked ball, falls back to DeepSeek last, and shows soonest-resetting 0% when all are depleted', () => {
+    const allEnabled = { codex: true, gemini: true, geminiThirdParty: true, deepseek: true };
+    const dsPositive = parseDeepSeekBalance({
+      is_available: true,
+      balance_infos: [{ currency: 'CNY', total_balance: '3.85' }],
+    });
+    const dsZero = parseDeepSeekBalance({
+      is_available: true,
+      balance_infos: [{ currency: 'CNY', total_balance: '0' }],
+    });
+
+    // Case 1: Codex is 0%, Gemini is 76%, Third-Party is 45% -> skip 0% Codex, pick lowest positive (Third-Party 45%)
+    const codexDepleted = {
+      ...mapRateLimitResponse({}, { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 5000 } } }),
+      agy: parseAgyUsageResponse({
+        groups: [
+          { name: 'Gemini Models', buckets: [{ id: 'gemini-5h', window: '5h', remaining_fraction: 0.76, reset_time: 7000 }] },
+          { name: 'Claude and GPT models', buckets: [{ id: '3p-5h', window: '5h', remaining_fraction: 0.45, reset_time: 6000 }] },
+        ],
+      }),
+      deepseek: dsPositive,
+    };
+    expect(pickDockedTarget(codexDepleted, allEnabled)).toMatchObject({
+      kind: 'ring',
+      provider: 'geminiThirdParty',
+      window: { remainingPercent: 45 },
+    });
+
+    // Case 2: All percentage models are 0% and DeepSeek has positive balance -> switch to DeepSeek
+    const allRingsZero = {
+      ...mapRateLimitResponse({}, { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 9000 } } }),
+      agy: parseAgyUsageResponse({
+        groups: [
+          { name: 'Gemini Models', buckets: [{ id: 'gemini-5h', window: '5h', remaining_fraction: 0, reset_time: 4000 }] },
+          { name: 'Claude and GPT models', buckets: [{ id: '3p-5h', window: '5h', remaining_fraction: 0, reset_time: 6000 }] },
+        ],
+      }),
+      deepseek: dsPositive,
+    };
+    expect(pickDockedTarget(allRingsZero, allEnabled)).toMatchObject({
+      kind: 'deepseek',
+      balance: { totalBalance: 3.85 },
+    });
+
+    // Case 3: All percentage models are 0% and DeepSeek balance is 0 (or disabled) -> fall back to soonest-resetting 0% model (Gemini at 4000)
+    expect(pickDockedTarget({ ...allRingsZero, deepseek: dsZero }, allEnabled)).toMatchObject({
+      kind: 'ring',
+      provider: 'gemini',
+      window: { remainingPercent: 0, resetsAt: 4000 },
+    });
+    expect(pickDockedTarget(allRingsZero, { ...allEnabled, deepseek: false })).toMatchObject({
+      kind: 'ring',
+      provider: 'gemini',
+      window: { remainingPercent: 0, resetsAt: 4000 },
+    });
   });
 
   it('throttles automatic agy polling to 120s while allowing immediate forced manual refreshes', async () => {
