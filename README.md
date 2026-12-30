@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Lucy-xiang-a/codex.and.deepseek_quota_tools-v1.03/releases/tag/v1.10">
+  <a href="https://github.com/Lucy-xiang-a/AI-Quota-Widget-v1.10/releases/tag/v1.10">
     <img alt="版本 v1.10" src="https://img.shields.io/badge/版本-v1.10-F97316?style=flat-square&labelColor=FFF7ED">
   </a>
   <img alt="平台 Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-EA580C?style=flat-square&labelColor=FFF7ED">
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Lucy-xiang-a/codex.and.deepseek_quota_tools-v1.03/releases/download/v1.10/Codex-Quota-1.1.0-win-x64.zip"><strong>下载 Windows x64 便携版 (v1.10)</strong></a>
+  <a href="https://github.com/Lucy-xiang-a/AI-Quota-Widget-v1.10/releases/download/v1.10/Codex-Quota-1.1.0-win-x64.zip"><strong>下载 Windows x64 便携版 (v1.10)</strong></a>
   &nbsp;·&nbsp; <a href="#界面预览">界面预览</a>
   &nbsp;·&nbsp; <a href="#核心亮点v110">核心亮点</a>
   &nbsp;·&nbsp; <a href="#首次配置">首次配置</a>
@@ -80,7 +80,7 @@
 
 ## 下载与启动
 
-1. 前往 [v1.10 Release 页面](https://github.com/Lucy-xiang-a/codex.and.deepseek_quota_tools-v1.03/releases/tag/v1.10) 下载 `Codex-Quota-1.1.0-win-x64.zip`。
+1. 前往 [v1.10 Release 页面](https://github.com/Lucy-xiang-a/AI-Quota-Widget-v1.10/releases/tag/v1.10) 下载 `Codex-Quota-1.1.0-win-x64.zip`。
 2. 将压缩包**完整解压**到任意文件夹，双击运行其中的 `Codex 额度.exe`（运行时请保留同目录下的 `resources`、`locales` 等运行库文件）。
 3. 首次启动默认出现在主屏幕左下角，点击顶栏齿轮图标即可配置数据源与外观。
 
@@ -155,8 +155,8 @@
 需要 Windows x64 环境下的 [Node.js](https://nodejs.org/)（推荐 22+）和 [pnpm](https://pnpm.io/)：
 
 ```powershell
-git clone https://github.com/Lucy-xiang-a/codex.and.deepseek_quota_tools-v1.03.git
-cd codex.and.deepseek_quota_tools-v1.03
+git clone https://github.com/Lucy-xiang-a/AI-Quota-Widget-v1.10.git
+cd AI-Quota-Widget-v1.10
 pnpm install --frozen-lockfile
 pnpm test
 pnpm dev
