@@ -91,18 +91,20 @@ export interface AgyCliStatus {
   installCommand: string;
 }
 
-export type DockedMovePayload = number | { x?: number; y: number; phase?: 'move' | 'end' };
+export type DockEdgeSide = 'left' | 'right';
+export type DockedMovePayload = number | { x?: number; y?: number; phase?: 'start' | 'move' | 'end'; animate?: boolean };
+export type ViewRequestPayload = ViewMode | { view: ViewMode; animate?: boolean; edge?: DockEdgeSide };
 
 export interface WidgetApi {
   getSnapshot(): Promise<QuotaSnapshot>;
   refresh(): Promise<QuotaSnapshot>;
   getSettings(): Promise<WidgetSettings>;
   updateSettings(patch: Partial<WidgetSettings>): Promise<WidgetSettings>;
-  setView(mode: Exclude<ViewMode, 'docked'>): Promise<void>;
+  setView(mode: Exclude<ViewMode, 'docked'>): Promise<{ edge?: DockEdgeSide } | void>;
   minimize(): Promise<void>;
   hide(): Promise<void>;
   quit(): Promise<void>;
-  dock(): Promise<void>;
+  dock(): Promise<{ edge?: DockEdgeSide } | void>;
   moveDocked(payload: DockedMovePayload): void;
   showContextMenu(view?: ViewMode): Promise<void>;
   resizeCompact(width: number, persist?: boolean, mode?: 'scale' | 'horizontal'): Promise<{ width: number; height: number; scale: number; widthFactor: number }>;
@@ -113,5 +115,5 @@ export interface WidgetApi {
   setAgyCliPath(cliPath: string): Promise<AgyCliStatus>;
   onSnapshot(callback: (snapshot: QuotaSnapshot) => void): () => void;
   onSettings(callback: (settings: WidgetSettings) => void): () => void;
-  onViewRequest(callback: (mode: ViewMode) => void): () => void;
+  onViewRequest(callback: (payload: ViewRequestPayload) => void): () => void;
 }

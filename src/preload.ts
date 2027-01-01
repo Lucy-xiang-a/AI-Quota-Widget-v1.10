@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AgyCliStatus, QuotaSnapshot, ViewMode, WidgetApi, WidgetSettings } from './shared/types';
+import type { AgyCliStatus, QuotaSnapshot, ViewRequestPayload, WidgetApi, WidgetSettings } from './shared/types';
 
 const api: WidgetApi = {
   getSnapshot: () => ipcRenderer.invoke('quota:get'),
@@ -30,8 +30,8 @@ const api: WidgetApi = {
     ipcRenderer.on('settings:update', listener);
     return () => ipcRenderer.removeListener('settings:update', listener);
   },
-  onViewRequest: (callback: (mode: ViewMode) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, mode: ViewMode) => callback(mode);
+  onViewRequest: (callback: (payload: ViewRequestPayload) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: ViewRequestPayload) => callback(payload);
     ipcRenderer.on('view:request', listener);
     return () => ipcRenderer.removeListener('view:request', listener);
   },

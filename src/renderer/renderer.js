@@ -5,6 +5,9 @@ let snapshot;
 let agyCliInfo = { found: false, resolvedPath: null, configuredPath: '', installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex' };
 let currentView = 'compact';
 let returnView = 'compact';
+let lastDockEdge = 'left';
+let viewTransitionSeq = 0;
+let isDockTransitioning = false;
 let resizeState = null;
 let dockDrag = null;
 let suppressDockClick = false;
@@ -13,6 +16,9 @@ let topbarLongPressTimer = null;
 let viewTouched = false;
 let isRefreshing = false;
 let activeAppliedTheme = null;
+let activeThemeTransition = null;
+let themeRequestSeq = 0;
+let pendingThemeTarget = null;
 
 const PROVIDER_SECTION_IDS = {
   codex: 'expanded-codex-content',
@@ -67,6 +73,18 @@ function updateCompactScale() {
 
 updateCompactScale();
 
+const VIEW_ANIM_CLASSES = [
+  'view-invisible',
+  'view-enter',
+  'view-exit',
+  'view-enter-from-left',
+  'view-enter-from-right',
+  'view-exit-to-dock-left',
+  'view-exit-to-dock-right',
+  'docked-enter',
+  'docked-exit',
+];
+
 function viewElementFor(view) {
   if (view === 'compact') return compactView;
   if (view === 'docked') return dockedView;
@@ -74,63 +92,205 @@ function viewElementFor(view) {
   return settingsView;
 }
 
-function triggerViewEnter(view) {
-  if (document.hidden || reducedMotionQuery.matches || view === 'docked') return;
-  const el = viewElementFor(view);
-  el.classList.remove('view-enter');
-  void el.offsetWidth;
-  el.classList.add('view-enter');
+function clearViewAnimClasses(el) {
+  if (!el) return;
   clearTimeout(el._enterTimer);
-  el._enterTimer = setTimeout(() => el.classList.remove('view-enter'), 340);
+  el.classList.remove(...VIEW_ANIM_CLASSES);
 }
 
-function renderView(view, animate = false) {
-  const wasDocked = currentView === 'docked';
-  const prev = currentView;
+function nextFrame() {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function estimateDockEdge() {
+  const availWidth = window.screen?.availWidth || 1920;
+  const availLeft = window.screen?.availLeft || 0;
+  const centerX = window.screenX + (window.outerWidth || window.innerWidth || 0) / 2;
+  return centerX <= availLeft + availWidth / 2 ? 'left' : 'right';
+}
+
+function triggerViewEnter(view, enterClass = null) {
+  if (document.hidden || reducedMotionQuery.matches) return;
+  const el = viewElementFor(view);
+  const cls = enterClass || (view === 'docked' ? 'docked-enter' : 'view-enter');
+  clearViewAnimClasses(el);
+  el.classList.add(cls);
+  el._enterTimer = setTimeout(() => el.classList.remove(cls), 340);
+}
+
+function renderView(view, animate = false, edge = undefined, fromView = currentView) {
+  const wasDocked = fromView === 'docked';
+  const prev = fromView;
   const keyboardFocus = document.activeElement?.matches(':focus-visible');
+  if (edge === 'left' || edge === 'right') lastDockEdge = edge;
   if (wasDocked && view !== 'docked') clearDockDrag();
   if (view === 'settings' && (prev === 'compact' || prev === 'expanded')) {
     returnView = prev;
   }
   currentView = view;
-  compactView.classList.toggle('hidden', view !== 'compact');
-  dockedView.classList.toggle('hidden', view !== 'docked');
-  expandedView.classList.toggle('hidden', view !== 'expanded');
-  settingsView.classList.toggle('hidden', view !== 'settings');
-  if (animate && prev !== view) triggerViewEnter(view);
-  if (view === 'settings') void refreshAgyCliStatus();
+  for (const v of ['compact', 'docked', 'expanded', 'settings']) {
+    const el = viewElementFor(v);
+    if (v !== view) clearViewAnimClasses(el);
+    el.classList.toggle('hidden', v !== view);
+  }
+  if (animate && prev !== view) {
+    let enterClass = null;
+    if (view === 'compact' && prev === 'docked') {
+      enterClass = lastDockEdge === 'right' ? 'view-enter-from-right' : 'view-enter-from-left';
+    } else if (view === 'docked') {
+      enterClass = 'docked-enter';
+    }
+    triggerViewEnter(view, enterClass);
+  } else {
+    clearViewAnimClasses(viewElementFor(view));
+  }
+  if (view === 'settings') {
+    if (animate && !reducedMotionQuery.matches) {
+      setTimeout(() => { if (currentView === 'settings') void refreshAgyCliStatus(); }, 220);
+    } else {
+      void refreshAgyCliStatus();
+    }
+  }
   if (keyboardFocus && view === 'docked') dockedView.focus({ preventScroll: true });
   if (keyboardFocus && wasDocked && view === 'compact') $('expand-button').focus({ preventScroll: true });
 }
 
-async function showView(view, animate = false) {
+async function showView(view, options = false) {
   viewTouched = true;
-  if (view === 'settings' && (currentView === 'compact' || currentView === 'expanded')) {
-    returnView = currentView;
+  const opts = typeof options === 'boolean' ? { animate: options } : (options || {});
+  const animate = Boolean(opts.animate);
+  const skipExit = Boolean(opts.skipExit);
+  const targetProvider = opts.targetProvider || null;
+  const seq = ++viewTransitionSeq;
+  const prev = currentView;
+
+  if (view === 'settings' && (prev === 'compact' || prev === 'expanded')) {
+    returnView = prev;
   }
-  await api.setView(view);
-  renderView(view, animate);
+
+  const wantAnim = animate && prev !== view && !document.hidden && !reducedMotionQuery.matches;
+  if (!wantAnim) {
+    const res = await api.setView(view);
+    if (seq !== viewTransitionSeq) return;
+    renderView(view, false, res?.edge, prev);
+    if (targetProvider) {
+      const section = $(PROVIDER_SECTION_IDS[targetProvider]);
+      if (section && !section.classList.contains('hidden')) {
+        section.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+      }
+    }
+    return;
+  }
+
+  const prevEl = viewElementFor(prev);
+  const nextEl = viewElementFor(view);
+
+  if (!skipExit) {
+    clearViewAnimClasses(prevEl);
+    prevEl.classList.add(prev === 'docked' ? 'docked-exit' : 'view-exit');
+    await waitMs(prev === 'docked' ? 52 : 62);
+    if (seq !== viewTransitionSeq) return;
+    prevEl.classList.add('view-invisible');
+    await nextFrame();
+    if (seq !== viewTransitionSeq) return;
+  }
+
+  // Swap DOM invisibly BEFORE resizing HWND to eliminate stretched-DOM flash
+  clearViewAnimClasses(nextEl);
+  nextEl.classList.add('view-invisible');
+  for (const v of ['compact', 'docked', 'expanded', 'settings']) {
+    const el = viewElementFor(v);
+    if (v !== view) clearViewAnimClasses(el);
+    el.classList.toggle('hidden', v !== view);
+  }
+  if (prev === 'docked' && view !== 'docked') clearDockDrag();
+  currentView = view;
+
+  const res = await api.setView(view);
+  if (seq !== viewTransitionSeq) return;
+  const resolvedEdge = res?.edge || lastDockEdge;
+  if (res?.edge === 'left' || res?.edge === 'right') lastDockEdge = res.edge;
+
+  // Pre-scroll target provider while invisible so scroll never fights scale-in
+  let targetSection = null;
+  if (targetProvider) {
+    const sec = $(PROVIDER_SECTION_IDS[targetProvider]);
+    if (sec && !sec.classList.contains('hidden')) {
+      targetSection = sec;
+      sec.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+    }
+  }
+
+  await nextFrame();
+  if (seq !== viewTransitionSeq) return;
+
+  nextEl.classList.remove('view-invisible');
+  const enterClass = (view === 'compact' && prev === 'docked')
+    ? (resolvedEdge === 'right' ? 'view-enter-from-right' : 'view-enter-from-left')
+    : 'view-enter';
+  triggerViewEnter(view, enterClass);
+
+  if (targetSection) {
+    setTimeout(() => {
+      if (currentView !== 'expanded') return;
+      targetSection.classList.remove('section-highlight');
+      void targetSection.offsetWidth;
+      targetSection.classList.add('section-highlight');
+      clearTimeout(targetSection._highlightTimer);
+      targetSection._highlightTimer = setTimeout(() => targetSection.classList.remove('section-highlight'), 980);
+    }, 150);
+  }
+  if (view === 'settings') {
+    setTimeout(() => { if (currentView === 'settings') void refreshAgyCliStatus(); }, 220);
+  }
+}
+
+async function dockFromUser(isTrusted) {
+  viewTouched = true;
+  const seq = ++viewTransitionSeq;
+  const wantAnim = Boolean(isTrusted) && currentView === 'compact' && !document.hidden && !reducedMotionQuery.matches;
+  if (!wantAnim) {
+    await api.dock();
+    return;
+  }
+
+  isDockTransitioning = true;
+  try {
+    const predictedEdge = lastDockEdge || estimateDockEdge();
+    clearViewAnimClasses(compactView);
+    compactView.classList.add(predictedEdge === 'right' ? 'view-exit-to-dock-right' : 'view-exit-to-dock-left');
+    await waitMs(65);
+    if (seq !== viewTransitionSeq) return;
+    compactView.classList.add('view-invisible');
+    await nextFrame();
+    if (seq !== viewTransitionSeq) return;
+
+    clearViewAnimClasses(dockedView);
+    dockedView.classList.add('view-invisible');
+    compactView.classList.add('hidden');
+    clearViewAnimClasses(compactView);
+    dockedView.classList.remove('hidden');
+    currentView = 'docked';
+
+    const res = await api.dock();
+    if (seq !== viewTransitionSeq) return;
+    if (res?.edge === 'left' || res?.edge === 'right') lastDockEdge = res.edge;
+
+    await nextFrame();
+    if (seq !== viewTransitionSeq) return;
+    dockedView.classList.remove('view-invisible');
+    triggerViewEnter('docked', 'docked-enter');
+  } finally {
+    isDockTransitioning = false;
+  }
 }
 
 async function openExpandedToProvider(providerKey, animate = false) {
-  await showView('expanded', animate);
-  const sectionId = PROVIDER_SECTION_IDS[providerKey];
-  if (!sectionId) return;
-  const section = $(sectionId);
-  if (!section || section.classList.contains('hidden')) return;
-  requestAnimationFrame(() => {
-    section.scrollIntoView({
-      behavior: reducedMotionQuery.matches ? 'auto' : 'smooth',
-      block: 'nearest',
-    });
-    if (!reducedMotionQuery.matches) {
-      section.classList.remove('section-highlight');
-      void section.offsetWidth;
-      section.classList.add('section-highlight');
-      clearTimeout(section._highlightTimer);
-      section._highlightTimer = setTimeout(() => section.classList.remove('section-highlight'), 980);
-    }
-  });
+  await showView('expanded', { animate, targetProvider: providerKey });
 }
 
 function percent(win) { return win?.remainingPercent == null ? '--' : `${win.remainingPercent}%`; }
@@ -446,8 +606,18 @@ function applyTheme(theme, animated = false) {
     && typeof document.startViewTransition === 'function';
 
   if (!canSweep) {
+    if (activeThemeTransition) {
+      try { activeThemeTransition.skipTransition?.(); } catch { /* ignore */ }
+      activeThemeTransition = null;
+      document.documentElement.classList.remove('theme-sweeping');
+    }
     applyThemeImmediate(theme);
     return;
+  }
+
+  if (activeThemeTransition) {
+    try { activeThemeTransition.skipTransition?.(); } catch { /* ignore */ }
+    activeThemeTransition = null;
   }
 
   const radius = currentView === 'docked'
@@ -461,8 +631,12 @@ function applyTheme(theme, animated = false) {
   const transition = document.startViewTransition(() => {
     applyThemeImmediate(theme);
   });
+  activeThemeTransition = transition;
   transition.finished.finally(() => {
-    document.documentElement.classList.remove('theme-sweeping');
+    if (activeThemeTransition === transition) {
+      activeThemeTransition = null;
+      document.documentElement.classList.remove('theme-sweeping');
+    }
   });
 }
 
@@ -703,8 +877,42 @@ async function refreshAgyCliStatus() {
   }
 }
 
+function sameNonThemeSettings(a, b) {
+  if (!a || !b) return false;
+  const ea = getEnabledSources(a);
+  const eb = getEnabledSources(b);
+  return a.launchAtStartup === b.launchAtStartup
+    && a.compact === b.compact
+    && a.refreshIntervalSec === b.refreshIntervalSec
+    && a.pinMode === b.pinMode
+    && a.compactScale === b.compactScale
+    && a.compactWidthFactor === b.compactWidthFactor
+    && a.quotaSource === b.quotaSource
+    && a.agyCliPath === b.agyCliPath
+    && a.deepseekApiKeySet === b.deepseekApiKeySet
+    && ea.codex === eb.codex
+    && ea.gemini === eb.gemini
+    && ea.geminiThirdParty === eb.geminiThirdParty
+    && ea.deepseek === eb.deepseek;
+}
+
 function renderSettings(next) {
+  if (pendingThemeTarget && next?.theme !== pendingThemeTarget) {
+    return;
+  }
+  const prevSettings = settings;
+  const isThemeOnlyEcho = Boolean(
+    prevSettings
+    && next
+    && next.theme === activeAppliedTheme
+    && sameNonThemeSettings(prevSettings, next),
+  );
   settings = next;
+  if (isThemeOnlyEcho) {
+    syncThemeSegmented(next.theme);
+    return;
+  }
+
   const enabled = getEnabledSources(next);
   $('startup-toggle').checked = next.launchAtStartup;
   $('compact-toggle').checked = next.compact;
@@ -787,9 +995,13 @@ async function triggerRefresh() {
 
 function selectThemeFromUser(theme, isTrusted) {
   if (!theme || theme === settings?.theme) return;
+  const reqSeq = ++themeRequestSeq;
+  pendingThemeTarget = theme;
   if (settings) settings = { ...settings, theme };
   applyTheme(theme, Boolean(isTrusted));
   void api.updateSettings({ theme }).then((next) => {
+    if (reqSeq !== themeRequestSeq) return;
+    pendingThemeTarget = null;
     settings = next;
     syncThemeSegmented(next.theme);
   });
@@ -893,6 +1105,7 @@ function scheduleSuppressDockClickReset() {
 function beginDockDrag(event) {
   if (currentView !== 'docked' || event.button !== 0 || !event.isPrimary || dockDrag) return;
   event.preventDefault();
+  api.moveDocked({ phase: 'start' });
   suppressDockClick = false;
   if (suppressDockClickTimer) {
     clearTimeout(suppressDockClickTimer);
@@ -953,13 +1166,13 @@ function trackDockDrag(event) {
   }
 }
 
-function sendDockPosition(drag, phase = 'move') {
+function sendDockPosition(drag, phase = 'move', animate = false) {
   if (!drag.moved) return;
   if (phase === 'move' && drag.targetY === drag.sentY && (!drag.crossEdge || drag.targetX === drag.sentX)) return;
   drag.sentY = drag.targetY;
   if (drag.crossEdge) drag.sentX = drag.targetX;
   const payload = drag.crossEdge
-    ? { x: drag.targetX, y: drag.targetY, phase }
+    ? { x: drag.targetX, y: drag.targetY, phase, ...(phase === 'end' ? { animate } : {}) }
     : { y: drag.targetY, phase };
   api.moveDocked(payload);
 }
@@ -979,7 +1192,8 @@ function endDockDrag(event) {
   const drag = dockDrag;
   if (event.type === 'pointerup' && drag.moved) {
     trackDockDrag(event);
-    sendDockPosition(drag, 'end');
+    const shouldAnimate = Boolean(event.isTrusted) && !reducedMotionQuery.matches;
+    sendDockPosition(drag, 'end', shouldAnimate);
   }
   const wasMoved = drag.moved;
   clearDockDrag();
@@ -989,9 +1203,14 @@ function endDockDrag(event) {
 $('compact-refresh-button').onclick = () => { void triggerRefresh(); };
 $('refresh-button').onclick = () => { void triggerRefresh(); };
 $('expand-button').onclick = (event) => { void showView('expanded', Boolean(event?.isTrusted)); };
-$('dock-button').onclick = () => { void api.dock(); };
+$('dock-button').onclick = (event) => { void dockFromUser(Boolean(event?.isTrusted)); };
 dockedView.onclick = (event) => {
-  if (event.detail === 0 || !suppressDockClick) void showView('compact', Boolean(event?.isTrusted));
+  if (event.detail === 0 || !suppressDockClick) {
+    void showView('compact', {
+      animate: Boolean(event?.isTrusted),
+      skipExit: event.detail === 0,
+    });
+  }
 };
 dockedView.addEventListener('pointerdown', beginDockDrag);
 dockedView.addEventListener('pointermove', trackDockDrag);
@@ -1126,9 +1345,16 @@ $('compact-width-handle').addEventListener('pointerdown', (event) => beginResize
 
 api.onSnapshot(render);
 api.onSettings(renderSettings);
-api.onViewRequest((view) => {
+api.onViewRequest((payload) => {
   viewTouched = true;
-  renderView(view, false);
+  const nextView = typeof payload === 'string' ? payload : payload?.view;
+  const animate = typeof payload === 'object' ? Boolean(payload?.animate) : false;
+  const edge = typeof payload === 'object' ? payload?.edge : undefined;
+  if (edge === 'left' || edge === 'right') lastDockEdge = edge;
+  if (!nextView) return;
+  if (isDockTransitioning && nextView === 'docked') return;
+  if (nextView === currentView && !viewElementFor(nextView).classList.contains('hidden')) return;
+  renderView(nextView, animate, edge);
 });
 Promise.all([
   api.getSnapshot(),

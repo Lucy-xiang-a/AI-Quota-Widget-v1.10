@@ -84,11 +84,18 @@ ipcMain.handle('agy:cli:set-path', (_event, p) => {
     installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex',
   };
 });
-ipcMain.handle('view:set', (_event, next) => { view = next; resize(); });
+ipcMain.handle('view:set', (_event, next) => {
+  const prevEdge = view === 'docked' ? (lastDockedSnap?.edge || 'left') : undefined;
+  view = next;
+  resize();
+  return prevEdge ? { edge: prevEdge } : {};
+});
 ipcMain.handle('window:dock', () => {
   view = 'docked';
   resize();
-  window.webContents.send('view:request', view);
+  const edge = lastDockedSnap?.edge || 'left';
+  window.webContents.send('view:request', { view, animate: false, edge });
+  return { edge };
 });
 ipcMain.on('window:move-docked', (_event, payload) => {
   if (view !== 'docked') return;
@@ -100,7 +107,7 @@ ipcMain.on('window:move-docked', (_event, payload) => {
     window.setBounds(fitWindowBounds({ ...bounds, ...size, y: Math.round(payload) }, display.workArea), false);
     return;
   }
-  if (!payload || typeof payload !== 'object' || !Number.isFinite(payload.y)) return;
+  if (!payload || typeof payload !== 'object' || payload.phase === 'start' || !Number.isFinite(payload.y)) return;
   const hasX = typeof payload.x === 'number' && Number.isFinite(payload.x);
   if (payload.phase === 'end' && hasX) {
     const snapped = snapDockedPosition({ x: Math.round(payload.x), y: Math.round(payload.y) }, size, displays, display);
@@ -350,7 +357,9 @@ app.whenReady().then(async () => {
   assert.equal(view, 'settings', 'toggling mini-mode preference must stay in settings');
   assert.equal(settings.compact, false);
 
-  // Clicking theme segmented control switches to dark and back to light
+  // Clicking theme segmented control switches rapidly without race or stuck class
+  await evaluate(`document.querySelector('[data-theme-value="dark"]').click()`);
+  await evaluate(`document.querySelector('[data-theme-value="light"]').click()`);
   await evaluate(`document.querySelector('[data-theme-value="dark"]').click()`);
   await pause();
   assert.equal(settings.theme, 'dark');
@@ -358,6 +367,7 @@ app.whenReady().then(async () => {
   await evaluate(`document.querySelector('[data-theme-value="light"]').click()`);
   await pause();
   assert.equal(settings.theme, 'light');
+  assert.equal(await evaluate(`document.documentElement.classList.contains('theme-sweeping')`), false);
 
   // Back returns to expanded (origin view), without forcing settings.compact back to true
   await evaluate(`document.getElementById('back-button').click()`);
@@ -542,6 +552,7 @@ app.whenReady().then(async () => {
   await pause();
   keyboard.detach();
   assert.equal(view, 'compact', 'Enter on docked ball must restore compact view');
+  assert.equal(await evaluate(`document.getElementById('compact-view').classList.contains('view-invisible')`), false, 'restored compact view must be visible');
 
   console.log('PASS: orange-white light theme, unchanged dark theme, 4-provider combinations, urgent ring selection, and docked ball');
   app.exit(0);

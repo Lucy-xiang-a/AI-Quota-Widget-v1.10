@@ -188,9 +188,14 @@ body.theme-dark {
   --shadow: 0 12px 30px rgba(0, 0, 0, .35);
 }
 
-/* Diagonal Theme Sweep Transition (Top-Right -> Bottom-Left, 225deg) */
+/* Soft-Feathered Diagonal Theme Sweep Transition (Top-Right -> Bottom-Left, 225deg) */
 :root.theme-sweeping {
   view-transition-name: none;
+}
+:root.theme-sweeping *,
+:root.theme-sweeping *::before,
+:root.theme-sweeping *::after {
+  transition-property: transform !important;
 }
 :root.theme-sweeping #compact-view:not(.hidden),
 :root.theme-sweeping #expanded-view:not(.hidden),
@@ -206,35 +211,61 @@ body.theme-dark {
   background: transparent;
   clip-path: inset(0 round var(--vt-radius, 15px));
 }
-::view-transition-old(widget-card),
-::view-transition-new(widget-card) {
-  animation-duration: 420ms;
-  animation-timing-function: cubic-bezier(.22, 1, .36, 1);
-  animation-fill-mode: both;
+::view-transition-old(widget-card) {
+  animation: none;
+  opacity: 1;
   mix-blend-mode: normal;
   background: transparent;
 }
 ::view-transition-new(widget-card) {
   animation-name: theme-diagonal-sweep;
-  -webkit-mask-image: linear-gradient(225deg, #000 calc(var(--theme-sweep) - 16%), transparent calc(var(--theme-sweep) + 16%));
-  mask-image: linear-gradient(225deg, #000 calc(var(--theme-sweep) - 16%), transparent calc(var(--theme-sweep) + 16%));
-}
-::view-transition-old(widget-card) {
-  animation-name: theme-diagonal-sweep;
-  -webkit-mask-image: linear-gradient(225deg, transparent calc(var(--theme-sweep) - 16%), #000 calc(var(--theme-sweep) + 16%));
-  mask-image: linear-gradient(225deg, transparent calc(var(--theme-sweep) - 16%), #000 calc(var(--theme-sweep) + 16%));
+  animation-duration: 380ms;
+  animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+  animation-fill-mode: both;
+  mix-blend-mode: normal;
+  background: transparent;
+  -webkit-mask-image: linear-gradient(225deg, #000 calc(var(--theme-sweep) - 14%), transparent calc(var(--theme-sweep) + 14%));
+  mask-image: linear-gradient(225deg, #000 calc(var(--theme-sweep) - 14%), transparent calc(var(--theme-sweep) + 14%));
 }
 @keyframes theme-diagonal-sweep {
-  from { --theme-sweep: -20%; }
-  to { --theme-sweep: 120%; }
+  from { --theme-sweep: -16%; }
+  to { --theme-sweep: 116%; }
 }
 
 @keyframes view-pop-in {
-  from { opacity: .28; transform: scale(.984); }
+  from { opacity: 0; transform: translateY(4px) scale(.955); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes view-pop-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(.965); }
+}
+@keyframes view-unfurl-left {
+  from { opacity: 0; transform: translateX(-14px) scale(.86); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes view-unfurl-right {
+  from { opacity: 0; transform: translateX(14px) scale(.86); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes view-fold-left {
+  from { opacity: 1; transform: translateX(0) scale(1); }
+  to { opacity: 0; transform: translateX(-12px) scale(.88); }
+}
+@keyframes view-fold-right {
+  from { opacity: 1; transform: translateX(0) scale(1); }
+  to { opacity: 0; transform: translateX(12px) scale(.88); }
+}
+@keyframes docked-pop-in {
+  from { opacity: 0; transform: scale(.74); }
   to { opacity: 1; transform: scale(1); }
 }
+@keyframes docked-pop-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(.82); }
+}
 @keyframes card-rise-in {
-  from { opacity: .2; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: translateY(0); }
 }
 @keyframes spin-refresh {
@@ -256,7 +287,15 @@ button { color: inherit; }
 .widget-shell { width: 100%; height: 100%; }
 .compact-view, .panel-view { box-sizing: border-box; width: 100%; height: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 15px; box-shadow: var(--shadow); overflow: hidden; }
 .panel-view { display: flex; flex-direction: column; min-height: 0; clip-path: inset(0 round 15px); }
-.view-enter { animation: view-pop-in 165ms var(--ease-spring) both; }
+.view-invisible { opacity: 0 !important; pointer-events: none !important; transition: none !important; }
+.view-enter { animation: view-pop-in 195ms cubic-bezier(.16, 1, .3, 1) both; will-change: transform, opacity; }
+.view-exit { animation: view-pop-out 62ms cubic-bezier(.4, 0, 1, 1) forwards; will-change: transform, opacity; pointer-events: none; }
+.view-enter-from-left { transform-origin: 0% 78%; animation: view-unfurl-left 225ms cubic-bezier(.16, 1, .3, 1) both; will-change: transform, opacity; }
+.view-enter-from-right { transform-origin: 100% 78%; animation: view-unfurl-right 225ms cubic-bezier(.16, 1, .3, 1) both; will-change: transform, opacity; }
+.view-exit-to-dock-left { transform-origin: 0% 78%; animation: view-fold-left 65ms cubic-bezier(.4, 0, 1, 1) forwards; will-change: transform, opacity; pointer-events: none; }
+.view-exit-to-dock-right { transform-origin: 100% 78%; animation: view-fold-right 65ms cubic-bezier(.4, 0, 1, 1) forwards; will-change: transform, opacity; pointer-events: none; }
+.docked-enter { animation: docked-pop-in 195ms cubic-bezier(.16, 1, .3, 1) both; will-change: transform, opacity; }
+.docked-exit { animation: docked-pop-out 52ms cubic-bezier(.4, 0, 1, 1) forwards; will-change: transform, opacity; pointer-events: none; }
 
 /* Unified Focus Ring */
 .icon-button:focus-visible,
@@ -380,12 +419,12 @@ button { color: inherit; }
 .compact-provider:active {
   transform: translateY(0) scale(.985);
 }
-.compact-view.view-enter .compact-provider {
-  animation: card-rise-in 210ms var(--ease-spring) both;
+.compact-view:is(.view-enter, .view-enter-from-left, .view-enter-from-right) .compact-provider {
+  animation: card-rise-in 215ms cubic-bezier(.16, 1, .3, 1) both;
 }
-.compact-view.view-enter .compact-provider[data-card-index="1"] { animation-delay: 32ms; }
-.compact-view.view-enter .compact-provider[data-card-index="2"] { animation-delay: 64ms; }
-.compact-view.view-enter .compact-provider[data-card-index="3"] { animation-delay: 96ms; }
+.compact-view:is(.view-enter, .view-enter-from-left, .view-enter-from-right) .compact-provider[data-card-index="1"] { animation-delay: 28ms; }
+.compact-view:is(.view-enter, .view-enter-from-left, .view-enter-from-right) .compact-provider[data-card-index="2"] { animation-delay: 56ms; }
+.compact-view:is(.view-enter, .view-enter-from-left, .view-enter-from-right) .compact-provider[data-card-index="3"] { animation-delay: 84ms; }
 
 /* Provider Header & Brand Micro-Icons */
 .compact-provider-head {
@@ -899,7 +938,14 @@ body.theme-dark .text-button:hover { color: var(--text); }
 
 @media (prefers-reduced-motion: reduce) {
   .view-enter,
-  .compact-view.view-enter .compact-provider,
+  .view-exit,
+  .view-enter-from-left,
+  .view-enter-from-right,
+  .view-exit-to-dock-left,
+  .view-exit-to-dock-right,
+  .docked-enter,
+  .docked-exit,
+  .compact-view:is(.view-enter, .view-enter-from-left, .view-enter-from-right) .compact-provider,
   .refresh-btn.is-refreshing svg,
   .status-dot[data-state="connected"],
   .provider-section.section-highlight {

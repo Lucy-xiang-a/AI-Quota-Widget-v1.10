@@ -19,7 +19,11 @@ let viewMode: ViewMode = 'compact';
 let lastDockPosition: DockPosition | null = null;
 let isDraggingDocked = false;
 let dockedDragResetTimer: NodeJS.Timeout | null = null;
+let dockSnapTimer: NodeJS.Timeout | null = null;
 let lastContextMenuAt = 0;
+let appliedSkipTaskbar: boolean | null = null;
+let appliedMinimizable: boolean | null = null;
+let appliedTopLevel: string | null = null;
 let settings: WidgetSettings;
 let state: LocalState;
 let client: CodexClient;
@@ -40,8 +44,8 @@ if (gotLock) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     if (viewMode === 'docked') {
       const targetView = settings?.compact !== false ? 'compact' : 'expanded';
-      changeView(targetView);
-      mainWindow.webContents.send('view:request', targetView);
+      const edge = changeView(targetView);
+      sendViewRequest(mainWindow, targetView, true, edge);
     }
     mainWindow.show();
     mainWindow.focus();
@@ -75,6 +79,7 @@ if (gotLock) {
   });
   app.on('before-quit', () => {
     isQuitting = true;
+    cancelDockSnapAnimation();
     client?.stop();
     agyClient?.stop();
     deepSeekClient?.stop();
@@ -97,8 +102,11 @@ function createWindow(): void {
     webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   mainWindow = window;
+  appliedSkipTaskbar = false;
+  appliedMinimizable = true;
+  appliedTopLevel = null;
   window.setMenuBarVisibility(false);
-  window.webContents.on('did-finish-load', () => window.webContents.send('view:request', viewMode));
+  window.webContents.on('did-finish-load', () => sendViewRequest(window, viewMode, false, lastDockPosition?.edge));
   window.loadFile(join(__dirname, 'renderer', 'index.html'));
   window.once('ready-to-show', () => { applyWindowSize(); window.show(); });
   window.on('close', (event) => {
@@ -154,6 +162,8 @@ function createWindow(): void {
   screen.on('display-metrics-changed', repositionDocked);
   screen.on('display-removed', repositionDocked);
   window.once('closed', () => {
+    cancelDockSnapAnimation();
+    clearDockedDragFlag();
     clearInterval(visibilityCheck);
     powerMonitor.removeListener('resume', recoverDockedWindow);
     screen.removeListener('display-metrics-changed', repositionDocked);
@@ -161,13 +171,18 @@ function createWindow(): void {
   });
 }
 
+function sendViewRequest(window: BrowserWindow, view: ViewMode, animate = false, edge?: DockEdge): void {
+  if (window.isDestroyed()) return;
+  window.webContents.send('view:request', { view, animate, ...(edge ? { edge } : {}) });
+}
+
 function showAndRestoreFromTray(): void {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   if (viewMode === 'docked') {
     const targetView = settings?.compact !== false ? 'compact' : 'expanded';
-    changeView(targetView);
-    mainWindow.webContents.send('view:request', targetView);
+    const edge = changeView(targetView);
+    sendViewRequest(mainWindow, targetView, true, edge);
   }
   mainWindow.show();
   mainWindow.focus();
@@ -201,8 +216,8 @@ function createTray(): void {
     { label: '偏好设置', click: () => {
       if (!mainWindow) return;
       if (mainWindow.isMinimized()) mainWindow.restore();
-      changeView('settings');
-      mainWindow.webContents.send('view:request', 'settings');
+      const edge = changeView('settings');
+      sendViewRequest(mainWindow, 'settings', true, edge);
       mainWindow.show();
       mainWindow.focus();
     } },
@@ -244,6 +259,38 @@ function clearDockedDragFlag(): void {
   }
 }
 
+function cancelDockSnapAnimation(): void {
+  if (dockSnapTimer) {
+    clearInterval(dockSnapTimer);
+    dockSnapTimer = null;
+  }
+}
+
+function animateDockedBounds(window: BrowserWindow, target: { x: number; y: number; width: number; height: number }): void {
+  cancelDockSnapAnimation();
+  if (window.isDestroyed() || viewMode !== 'docked') return;
+  const start = window.getBounds();
+  const dist = Math.hypot(target.x - start.x, target.y - start.y);
+  if (dist <= 2) {
+    if (target.x !== start.x || target.y !== start.y) window.setBounds(target, false);
+    return;
+  }
+  const duration = Math.max(140, Math.min(220, Math.round(110 + dist * 0.14)));
+  const startedAt = performance.now();
+  dockSnapTimer = setInterval(() => {
+    if (window.isDestroyed() || viewMode !== 'docked') {
+      cancelDockSnapAnimation();
+      return;
+    }
+    const t = Math.min(1, (performance.now() - startedAt) / duration);
+    const eased = 1 - Math.pow(1 - t, 3);
+    const x = Math.round(start.x + (target.x - start.x) * eased);
+    const y = Math.round(start.y + (target.y - start.y) * eased);
+    window.setBounds({ x, y, width: target.width, height: target.height }, false);
+    if (t >= 1) cancelDockSnapAnimation();
+  }, 12);
+}
+
 function showWidgetContextMenu(window: BrowserWindow): void {
   if (window.isDestroyed() || isQuitting) return;
   const now = Date.now();
@@ -253,8 +300,8 @@ function showWidgetContextMenu(window: BrowserWindow): void {
   const openView = (target: Exclude<ViewMode, 'docked'>) => {
     if (window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
-    changeView(target);
-    window.webContents.send('view:request', target);
+    const edge = changeView(target);
+    sendViewRequest(window, target, true, edge);
     window.show();
     window.focus();
   };
@@ -271,10 +318,11 @@ function showWidgetContextMenu(window: BrowserWindow): void {
   const hideToTray = () => {
     if (window.isDestroyed()) return;
     clearDockedDragFlag();
+    cancelDockSnapAnimation();
     if (viewMode === 'docked') {
       const targetView = settings?.compact !== false ? 'compact' : 'expanded';
-      changeView(targetView);
-      window.webContents.send('view:request', targetView);
+      const edge = changeView(targetView);
+      sendViewRequest(window, targetView, false, edge);
     }
     window.hide();
   };
@@ -312,24 +360,28 @@ function showWidgetContextMenu(window: BrowserWindow): void {
   Menu.buildFromTemplate(items).popup({ window });
 }
 
-function changeView(view: Exclude<ViewMode, 'docked'>): void {
+function changeView(view: Exclude<ViewMode, 'docked'>): DockEdge | undefined {
   clearDockedDragFlag();
+  cancelDockSnapAnimation();
   const previousEdge = viewMode === 'docked' ? lastDockPosition?.edge : undefined;
   viewMode = view;
   applyWindowSize(previousEdge);
+  return previousEdge;
 }
 
-function showDocked(window: BrowserWindow, position: DockPosition): void {
+function showDocked(window: BrowserWindow, position: DockPosition, notify = true): DockEdge {
   clearDockedDragFlag();
+  cancelDockSnapAnimation();
   lastDockPosition = position;
   viewMode = 'docked';
   applyWindowSize();
   keepDockedVisible(window, true);
-  window.webContents.send('view:request', viewMode);
+  if (notify) sendViewRequest(window, viewMode, true, position.edge);
+  return position.edge;
 }
 
 function keepDockedVisible(window: BrowserWindow, raise = false): void {
-  if (isQuitting || viewMode !== 'docked' || isDraggingDocked || window.isDestroyed()) return;
+  if (isQuitting || viewMode !== 'docked' || isDraggingDocked || Boolean(dockSnapTimer) || window.isDestroyed()) return;
 
   const wasHidden = !window.isVisible() || window.isMinimized();
   if (!window.isAlwaysOnTop()) window.setAlwaysOnTop(true, 'screen-saver');
@@ -362,10 +414,17 @@ function dockedBounds(position: DockPosition, window: BrowserWindow) {
 
 function applyWindowSize(edge?: DockEdge): void {
   if (!mainWindow) return;
+  cancelDockSnapAnimation();
   const docked = viewMode === 'docked';
-  mainWindow.setSkipTaskbar(docked);
-  mainWindow.setMinimizable(!docked);
-  mainWindow.setResizable(false);
+  if (appliedSkipTaskbar !== docked) {
+    mainWindow.setSkipTaskbar(docked);
+    appliedSkipTaskbar = docked;
+  }
+  const minimizable = !docked;
+  if (appliedMinimizable !== minimizable) {
+    mainWindow.setMinimizable(minimizable);
+    appliedMinimizable = minimizable;
+  }
   const nextSize = viewSize(viewMode, settings.enabledSources, settings.compactScale, settings.compactWidthFactor);
   const bounds = mainWindow.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
@@ -376,14 +435,27 @@ function applyWindowSize(edge?: DockEdge): void {
   if (bounds.width !== nextBounds.width || bounds.height !== nextBounds.height || bounds.x !== nextBounds.x || bounds.y !== nextBounds.y) {
     mainWindow.setBounds(nextBounds, false);
   }
-  if (docked) mainWindow.setAlwaysOnTop(true, 'screen-saver');
-  else if (viewMode === 'compact') mainWindow.setAlwaysOnTop(true, 'floating');
-  else applyPinMode(settings.pinMode);
+  const desiredTop = docked
+    ? 'screen-saver'
+    : viewMode === 'compact'
+      ? 'floating'
+      : settings.pinMode === 'always'
+        ? 'floating'
+        : 'off';
+  if (appliedTopLevel !== desiredTop) {
+    if (desiredTop === 'off') mainWindow.setAlwaysOnTop(false, 'floating');
+    else mainWindow.setAlwaysOnTop(true, desiredTop as 'screen-saver' | 'floating');
+    appliedTopLevel = desiredTop;
+  }
 }
 
 function applyPinMode(mode: PinMode): void {
   if (!mainWindow) return;
-  mainWindow.setAlwaysOnTop(mode === 'always', 'floating');
+  const desiredTop = mode === 'always' ? 'floating' : 'off';
+  if (appliedTopLevel !== desiredTop) {
+    mainWindow.setAlwaysOnTop(mode === 'always', 'floating');
+    appliedTopLevel = desiredTop;
+  }
 }
 
 ipcMain.handle('quota:get', () => {
@@ -398,29 +470,51 @@ ipcMain.handle('quota:get', () => {
 ipcMain.handle('quota:refresh', async () => refreshAll(true));
 ipcMain.handle('settings:get', () => settings);
 ipcMain.handle('settings:update', async (_event, patch: Partial<WidgetSettings>) => {
-  settings = await state.updateSettings(patch);
-  client?.setIntervalMs(settings.refreshIntervalSec * 1000);
-  deepSeekClient?.setIntervalMs(settings.refreshIntervalSec * 1000);
-  agyClient?.setCustomCliPath(settings.agyCliPath);
-  agyClient?.setIntervalMs(settings.refreshIntervalSec * 1000);
-  agyClient?.setEnabled(isAgySourceEnabled(settings));
-  applyStartupSetting();
-  applyWindowSize();
+  const safePatch = patch && typeof patch === 'object' ? patch : {};
+  settings = await state.updateSettings(safePatch);
+  if ('refreshIntervalSec' in safePatch) {
+    client?.setIntervalMs(settings.refreshIntervalSec * 1000);
+    deepSeekClient?.setIntervalMs(settings.refreshIntervalSec * 1000);
+    agyClient?.setIntervalMs(settings.refreshIntervalSec * 1000);
+  }
+  if ('agyCliPath' in safePatch) {
+    agyClient?.setCustomCliPath(settings.agyCliPath);
+  }
+  if ('enabledSources' in safePatch || 'quotaSource' in safePatch) {
+    agyClient?.setEnabled(isAgySourceEnabled(settings));
+  }
+  if ('launchAtStartup' in safePatch) {
+    applyStartupSetting();
+  }
+  if (
+    'pinMode' in safePatch
+    || 'enabledSources' in safePatch
+    || 'quotaSource' in safePatch
+    || 'compactScale' in safePatch
+    || 'compactWidthFactor' in safePatch
+  ) {
+    applyWindowSize();
+  }
   mainWindow?.webContents.send('settings:update', settings);
   return settings;
 });
 ipcMain.handle('view:set', (_event, view: Exclude<ViewMode, 'docked'>) => {
-  if (view === 'compact' || view === 'expanded' || view === 'settings') changeView(view);
+  if (view === 'compact' || view === 'expanded' || view === 'settings') {
+    const edge = changeView(view);
+    return edge ? { edge } : {};
+  }
+  return {};
 });
 ipcMain.handle('window:dock', (event) => {
   const window = mainWindow;
-  if (!window || viewMode !== 'compact' || event.sender !== window.webContents) return;
+  if (!window || viewMode !== 'compact' || event.sender !== window.webContents) return {};
 
   const bounds = window.getBounds();
   const display = screen.getDisplayMatching(bounds);
   const size = viewSize('docked', settings.enabledSources);
   const edge = nearestDockEdge(bounds, display.workArea);
-  showDocked(window, lastDockPosition ?? dockPositionFromBounds(bounds, size, display, edge));
+  const finalEdge = showDocked(window, lastDockPosition ?? dockPositionFromBounds(bounds, size, display, edge));
+  return { edge: finalEdge };
 });
 ipcMain.on('window:move-docked', (event, payload: DockedMovePayload) => {
   const window = mainWindow;
@@ -431,13 +525,19 @@ ipcMain.on('window:move-docked', (event, payload: DockedMovePayload) => {
 
   if (typeof payload === 'number') {
     if (!Number.isFinite(payload)) return;
+    cancelDockSnapAnimation();
     const area = screen.getDisplayMatching(bounds).workArea;
     const next = dockedBounds({ ...lastDockPosition, offsetY: Math.round(payload) - area.y }, window);
     if (next.y !== bounds.y || next.x !== bounds.x) window.setBounds(next, false);
     return;
   }
 
-  if (!payload || typeof payload !== 'object' || !Number.isFinite(payload.y)) return;
+  if (!payload || typeof payload !== 'object') return;
+  if (payload.phase === 'start') {
+    cancelDockSnapAnimation();
+    return;
+  }
+  if (typeof payload.y !== 'number' || !Number.isFinite(payload.y)) return;
   const hasX = typeof payload.x === 'number' && Number.isFinite(payload.x);
   const displays = screen.getAllDisplays();
   const fallbackDisplay = screen.getDisplayMatching(bounds);
@@ -452,9 +552,8 @@ ipcMain.on('window:move-docked', (event, payload: DockedMovePayload) => {
         fallbackDisplay,
       );
       lastDockPosition = snapped.position;
-      if (snapped.bounds.x !== bounds.x || snapped.bounds.y !== bounds.y) {
-        window.setBounds(snapped.bounds, false);
-      }
+      if (payload.animate) animateDockedBounds(window, snapped.bounds);
+      else if (snapped.bounds.x !== bounds.x || snapped.bounds.y !== bounds.y) window.setBounds(snapped.bounds, false);
       return;
     }
     const area = fallbackDisplay.workArea;
@@ -463,6 +562,7 @@ ipcMain.on('window:move-docked', (event, payload: DockedMovePayload) => {
     return;
   }
 
+  cancelDockSnapAnimation();
   isDraggingDocked = true;
   if (dockedDragResetTimer) clearTimeout(dockedDragResetTimer);
   dockedDragResetTimer = setTimeout(() => { isDraggingDocked = false; dockedDragResetTimer = null; }, 2500).unref();
